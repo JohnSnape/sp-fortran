@@ -1,0 +1,10 @@
+# build output
+bin/
+obj/
+.vs/
+*.user
+
+# Claude Code working folders
+.claude/
+dist/
+stage/

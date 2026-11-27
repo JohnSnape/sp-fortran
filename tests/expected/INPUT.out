@@ -1,0 +1,14 @@
+ INTS      12     -34     567
+ REALS     1.50000   -22.50000     3.14159
+ STRINGS [HELLO     ] [IT''S     ]
+  T F   1.500  -2.500
+ REPEATS       7       7       7      -1      -1
+ SLASH      10      20       7      -1      -1
+ COUNTED     1.00000     2.00000     3.00000      .00000
+     42     3.2500  ABCDEFGHI
+     12    34    1.5200     .2500
+ BZ    1020      12
+ LINE     1.00000
+ LINE     2.00000
+ LINE     3.00000
+ END AFTER       3

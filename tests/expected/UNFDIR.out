@@ -1,0 +1,26 @@
+ FIRST TWO OF RECORD 1    11    22
+    .25   .50   .75  1.00  1.25  3.50 ABCDEF
+   -2  T  1.50  -.50
+ LAST RECORD    99
+ END OF UNFORMATTED FILE
+ AFTER 2 BACKSPACES    99
+ IOSTAT AT END    -1
+ REC  1:    1    1.50   -1
+ REC  2:    2    3.00   -2
+ REC  3:    3    4.50   -3
+ REC  4:    4    6.00   -4
+ REC  5:    5    7.50   -5
+ REC  6:    0     .00    0
+ READ ERROR AT     7
+ PAST THE END    -1
+ DIRECT       UNFORMATTED    12    9 NO           YES          T
+ SECOND     2
+ [ THIRD 3            ]
+ DIR.DAT T F DIR.DAT     
+ NOPE.DAT F F
+ UNIT 6 T F FORMATTED   
+ SEQ.TXT      SEQUENTIAL   FORMATTED    23
+    7  2.50 XY    
+ [ 12  3.25           ]
+ VIA ASSIGN
+ NUMBER  42

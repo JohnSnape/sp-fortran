@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "SP Fortran",
+  "classifications": [ "Fortran", "Console" ],
+  "identity": "SpFortran.ConsoleApp",
+  "name": "Fortran 77 Console App",
+  "description": "A Fortran 77 program (fixed form) built as a .NET console app. Step through the Fortran source in the debugger.",
+  "shortName": "fortran",
+  "sourceName": "FortranApp1",
+  "preferNameDirectory": true,
+  "tags": { "language": "Fortran", "type": "project" },
+  "primaryOutputs": [ { "path": "FortranApp1.csproj" }, { "path": "Program.f" } ],
+  "postActions": []
+}

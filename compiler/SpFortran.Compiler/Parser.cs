@@ -1,0 +1,1336 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+
+namespace SpFortran.Compiler
+{
+    /// <summary>Turns the statements of one or more source files into program units: declarations
+    /// go into each unit's symbol table, executable statements into a tree (block IF and DO
+    /// become nested statement lists).</summary>
+    public sealed class Parser
+    {
+        public readonly List<Unit> Units = new();
+        Unit u;
+        RawStmt rs;
+        Scan sc;
+        List<Stmt> cur;
+        readonly Stack<(Stmt frame, List<Stmt> outer)> stack = new();
+        bool seenExec;
+
+        public void ParseFile(List<RawStmt> stmts)
+        {
+            foreach (var s in stmts)
+            {
+                rs = s;
+                try { ParseStatement(); }
+                catch (CompileError) { throw; }
+                catch (Exception e) when (e is not CompileError)
+                {
+                    throw new CompileError(rs.File, rs.Line, "can't parse this statement (" + e.Message + ")");
+                }
+            }
+            if (u != null)
+            {
+                rs = stmts.Count > 0 ? stmts[^1] : rs;
+                throw Err("missing END statement at the end of " + u.Name);
+            }
+        }
+
+        CompileError Err(string msg) => new CompileError(rs.File, rs.Line, msg);
+
+        // ================================================================ statements
+
+        void StartUnit(string kind, string name)
+        {
+            u = new Unit { Kind = kind, Name = name, File = rs.File, Line = rs.Line };
+            Units.Add(u);
+            cur = u.Body;
+            stack.Clear();
+            seenExec = false;
+        }
+
+        T Mark<T>(T s) where T : Stmt
+        {
+            s.File = rs.File;
+            s.Line = rs.Line;
+            return s;
+        }
+
+        void ParseStatement()
+        {
+            string up = rs.Text.Replace(" ", "").Replace("\t", "").ToUpperInvariant();
+            sc = new Scan(rs.Text, up.StartsWith("DATA"));
+            if (sc.C.Length == 0) return;
+
+            // FORMAT keeps its text (blanks and case inside quotes and Hollerith matter)
+            if (sc.StartsWith("FORMAT(") && sc.Match(6) == sc.C.Length - 1)
+            {
+                if (u == null) StartUnit("PROGRAM", "MAIN");
+                if (rs.Label < 0) throw Err("FORMAT statement without a label");
+                u.Formats[rs.Label] = FormatText(rs.Text);
+                return;
+            }
+
+            if (u == null)
+            {
+                if (TryHeader()) return;
+                StartUnit("PROGRAM", "MAIN");
+            }
+
+            // END of the unit
+            if (IsEnd())
+            {
+                if (stack.Count > 0)
+                {
+                    var f = stack.Peek().frame;
+                    throw Err(f is IfBlock ? "missing END IF before END" : "missing end of DO loop (label " + ((f as DoLoop)?.Term ?? -1) + ") before END");
+                }
+                var e = Mark(new EndStmt { Label = rs.Label });
+                u.Body.Add(e);
+                u.EndLine = rs.Line;
+                u = null;
+                return;
+            }
+
+            if (Declaration()) return;
+
+            seenExec = true;
+            Stmt st = ParseExec(rs.Label);
+            if (st != null) Add(st, rs.Label);
+        }
+
+        void Add(Stmt st, int label)
+        {
+            st.Label = label;
+            cur.Add(st);
+            if (label > 0) CloseDoLoops(label);
+        }
+
+        void CloseDoLoops(int label)
+        {
+            while (stack.Count > 0 && stack.Peek().frame is DoLoop d && d.Term == label)
+            {
+                d.EndLine = rs.Line;
+                cur = stack.Pop().outer;
+            }
+            while (stack.Count > 0 && stack.Peek().frame is DoWhile w && w.Term == label)
+            {
+                w.EndLine = rs.Line;
+                cur = stack.Pop().outer;
+                // a DO WHILE and a DO sharing a label: keep closing
+                CloseDoLoops(label);
+            }
+        }
+
+        bool IsEnd()
+        {
+            string c = sc.C;
+            if (c == "END") return true;
+            foreach (var k in new[] { "ENDPROGRAM", "ENDSUBROUTINE", "ENDFUNCTION", "ENDBLOCKDATA" })
+                if (c.StartsWith(k) && IsName(c.Substring(k.Length))) return true;
+            return false;
+        }
+
+        static bool IsName(string s)
+        {
+            if (s.Length == 0) return true;
+            if (!char.IsLetter(s[0])) return false;
+            foreach (char ch in s) if (!char.IsLetterOrDigit(ch) && ch != '_' && ch != '$') return false;
+            return true;
+        }
+
+        /// <summary>PROGRAM, SUBROUTINE, FUNCTION, BLOCK DATA headers.</summary>
+        bool TryHeader()
+        {
+            if (sc.StartsWith("PROGRAM") && IsName(sc.C.Substring(7)))
+            {
+                StartUnit("PROGRAM", sc.C.Length > 7 ? sc.C.Substring(7) : "MAIN");
+                return true;
+            }
+            if (sc.StartsWith("BLOCKDATA") && IsName(sc.C.Substring(9)))
+            {
+                StartUnit("BLOCKDATA", sc.C.Length > 9 ? sc.C.Substring(9) : "BLOCKDATA");
+                return true;
+            }
+            if (sc.StartsWith("SUBROUTINE") && char.IsLetter(sc.Peek(10)))
+            {
+                sc.P = 10;
+                string name = Ident();
+                StartUnit("SUBROUTINE", name);
+                DummyList();
+                return true;
+            }
+            int save = sc.P;
+            Ty t = Ty.None;
+            bool typed = false;
+            if (!sc.StartsWith("FUNCTION"))
+            {
+                if (!TypeKeyword(out t)) { sc.P = save; return false; }
+                typed = true;
+            }
+            if (sc.StartsWith("FUNCTION") && char.IsLetter(sc.Peek(8)))
+            {
+                sc.P += 8;
+                string name = Ident();
+                if (sc.Peek() != '(') { sc.P = save; return false; }
+                StartUnit("FUNCTION", name);
+                u.FuncTyped = typed;
+                u.FuncType = t;
+                DummyList();
+                return true;
+            }
+            sc.P = save;
+            return false;
+        }
+
+        void DummyList()
+        {
+            if (sc.AtEnd) return;
+            Expect("(");
+            if (sc.Peek() != ')')
+            {
+                do
+                {
+                    if (sc.Peek() == '*') { sc.P++; u.Args.Add("*"); continue; }
+                    string a = Ident();
+                    var s = u.Get(a);
+                    s.DummyIndex = u.Args.Count;
+                    u.Args.Add(a);
+                } while (AcceptOp(","));
+            }
+            Expect(")");
+            if (!sc.AtEnd) throw Err("unexpected text after the argument list");
+        }
+
+        // ================================================================ declarations
+
+        bool Declaration()
+        {
+            int save = sc.P;
+            if (sc.StartsWith("IMPLICIT")) { sc.P += 8; Implicit(); return true; }
+            if (sc.StartsWith("DIMENSION") && char.IsLetter(sc.Peek(9))) { sc.P += 9; DeclList(Ty.None, false); return true; }
+            if (sc.StartsWith("PARAMETER(")) { sc.P += 9; Parameter(); return true; }
+            if (sc.StartsWith("COMMON") && (sc.Peek(6) == '/' || char.IsLetter(sc.Peek(6))) && sc.TopLevel('=', 0) < 0) { sc.P += 6; Common(); return true; }
+            if (sc.StartsWith("EQUIVALENCE(")) { sc.P += 11; Equivalence(); return true; }
+            if (sc.StartsWith("EXTERNAL") && char.IsLetter(sc.Peek(8)) && sc.TopLevel('=', 0) < 0)
+            {
+                sc.P += 8;
+                do { string n = Ident(); u.Get(n).External = true; u.Externals.Add(n); } while (AcceptOp(","));
+                return true;
+            }
+            if (sc.StartsWith("INTRINSIC") && char.IsLetter(sc.Peek(9)) && sc.TopLevel('=', 0) < 0)
+            {
+                sc.P += 9;
+                do { u.Get(Ident()).Intrinsic = true; } while (AcceptOp(","));
+                return true;
+            }
+            if (sc.StartsWith("SAVE") && sc.TopLevel('=', 0) < 0 && (sc.C.Length == 4 || char.IsLetter(sc.Peek(4)) || sc.Peek(4) == '/'))
+            {
+                sc.P += 4;
+                if (sc.AtEnd) { u.SaveAll = true; return true; }
+                do
+                {
+                    if (AcceptOp("/")) { string b = Ident(); Expect("/"); MarkCommonSaved(b); }
+                    else u.Get(Ident()).Save = true;
+                } while (AcceptOp(","));
+                return true;
+            }
+            if (sc.StartsWith("DATA") && sc.TopLevel('=', 0) < 0 && (char.IsLetter(sc.Peek(4)) || sc.Peek(4) == '('))
+            {
+                sc.P += 4;
+                Data();
+                return true;
+            }
+            if (sc.StartsWith("NAMELIST")) throw Err("NAMELIST isn't supported yet");
+            if (sc.StartsWith("ENTRY") && char.IsLetter(sc.Peek(5)) && sc.TopLevel('=', 0) < 0)
+            {
+                if (u.Kind != "SUBROUTINE" && u.Kind != "FUNCTION") throw Err("ENTRY is only allowed in a SUBROUTINE or FUNCTION");
+                if (stack.Count > 0) throw Err("ENTRY can't be inside a DO loop or IF block");
+                sc.P += 5;
+                var e = Mark(new EntryStmt { Name = Ident(), Label = rs.Label });
+                if (AcceptOp("("))
+                {
+                    if (!AcceptOp(")"))
+                    {
+                        do
+                        {
+                            if (sc.Peek() == '*') { sc.P++; e.Args.Add("*"); continue; }
+                            string a = Ident();
+                            var s = u.Get(a);
+                            if (s.DummyIndex < 0) s.DummyIndex = 1000 + u.Entries.Count * 100 + e.Args.Count;
+                            e.Args.Add(a);
+                        } while (AcceptOp(","));
+                        Expect(")");
+                    }
+                }
+                ExpectEnd();
+                e.No = u.Entries.Count + 1;
+                u.Entries.Add(e);
+                cur.Add(e);
+                seenExec = true;
+                return true;
+            }
+
+            // statement function: NAME(a, b) = expr, before the first executable statement
+            if (!seenExec && char.IsLetter(sc.Peek()))
+            {
+                int eq = sc.TopLevel('=', 0);
+                if (eq > 0 && sc.TopLevel(',', eq) < 0)
+                {
+                    int p0 = sc.P;
+                    string name = Ident();
+                    if (sc.Peek() == '(' && sc.Match(sc.P) == eq - 1 && (!u.Has(name) || !u.Syms[name].IsArray))
+                    {
+                        var args = new List<string>();
+                        sc.P++;
+                        bool ok = true;
+                        if (sc.Peek() != ')')
+                        {
+                            do
+                            {
+                                if (!char.IsLetter(sc.Peek())) { ok = false; break; }
+                                args.Add(Ident());
+                            } while (AcceptOp(","));
+                        }
+                        if (ok && AcceptOp(")") && AcceptOp("="))
+                        {
+                            var sym = u.Get(name);
+                            sym.StmtFunc = new StmtFunc { Args = args, Body = ParseExpr(), File = rs.File, Line = rs.Line };
+                            ExpectEnd();
+                            return true;
+                        }
+                    }
+                    sc.P = p0;
+                    return false;
+                }
+            }
+
+            // type declarations
+            if (sc.TopLevel('=', 0) < 0 || sc.StartsWith("CHARACTER") || sc.StartsWith("INTEGER") || sc.StartsWith("REAL") || sc.StartsWith("LOGICAL"))
+            {
+                int eqp = sc.TopLevel('=', 0);
+                if (eqp >= 0 && sc.TopLevel(',', eqp) < 0 && !sc.C.Contains("::")) { sc.P = save; return false; }
+                if (TypeKeyword(out Ty t))
+                {
+                    if (sc.StartsWith("FUNCTION")) throw Err("FUNCTION statement in the middle of a program unit (missing END?)");
+                    AcceptOp(",");
+                    if (sc.StartsWith("::")) sc.P += 2;
+                    DeclList(t, true);
+                    return true;
+                }
+            }
+            sc.P = save;
+            return false;
+        }
+
+        void MarkCommonSaved(string block) { /* COMMON blocks are static anyway */ }
+
+        /// <summary>INTEGER[*n] REAL[*n] DOUBLE PRECISION COMPLEX[*n] DOUBLE COMPLEX LOGICAL[*n] CHARACTER[*len] BYTE.</summary>
+        bool TypeKeyword(out Ty t)
+        {
+            t = Ty.None;
+            int save = sc.P;
+            if (sc.Accept("DOUBLEPRECISION")) { t = Ty.Dbl; return true; }
+            if (sc.Accept("DOUBLECOMPLEX")) { t = Ty.DCplx; return true; }
+            if (sc.Accept("BYTE")) { t = new Ty(BT.Int1); return true; }
+            if (sc.Accept("INTEGER")) { t = Ty.Int; int n = StarLen(); if (n > 0) t = n switch { 1 => new Ty(BT.Int1), 2 => new Ty(BT.Int2), 4 => Ty.Int, 8 => new Ty(BT.Int8), _ => throw Err("INTEGER*" + n + " isn't a known size") }; return Ok(); }
+            if (sc.Accept("REAL")) { t = Ty.Real; int n = StarLen(); if (n > 0) t = n switch { 4 => Ty.Real, 8 => Ty.Dbl, 16 => throw Err("REAL*16 isn't supported"), _ => throw Err("REAL*" + n + " isn't a known size") }; return Ok(); }
+            if (sc.Accept("COMPLEX")) { t = Ty.Cplx; int n = StarLen(); if (n > 0) t = n switch { 8 => Ty.Cplx, 16 => Ty.DCplx, _ => throw Err("COMPLEX*" + n + " isn't a known size") }; return Ok(); }
+            if (sc.Accept("LOGICAL")) { t = Ty.Log; int n = StarLen(); if (n > 0) t = n switch { 1 => new Ty(BT.Log1), 2 => new Ty(BT.Log2), 4 => Ty.Log, _ => throw Err("LOGICAL*" + n + " isn't a known size") }; return Ok(); }
+            if (sc.Accept("CHARACTER"))
+            {
+                t = Ty.Chr(1);
+                if (sc.Peek() == '*') { sc.P++; t = CharLen(); }
+                return Ok();
+            }
+            return false;
+            bool Ok()
+            {
+                // the keyword must be followed by a name (or "FUNCTION", ",", "::")
+                if (sc.AtEnd) { sc.P = save; return false; }
+                return true;
+            }
+        }
+
+        int StarLen()
+        {
+            if (sc.Peek() != '*') return 0;
+            sc.P++;
+            if (sc.Peek() == '(') { sc.P++; int n = sc.Digits(); Expect(")"); return n; }
+            int d = sc.Digits();
+            if (d < 0) throw Err("expected a size after *");
+            return d;
+        }
+
+        /// <summary>The length after CHARACTER* or name*: digits, (*), or (expression).</summary>
+        Ty CharLen()
+        {
+            if (sc.Peek() == '(')
+            {
+                if (sc.Peek(1) == '*' && sc.Peek(2) == ')') { sc.P += 3; return Ty.Chr(-1); }
+                sc.P++;
+                var e = ParseExpr();
+                Expect(")");
+                if (e is Const c && c.T.IsInt) return Ty.Chr((int)c.I);
+                return new Ty(BT.Char, 0) { LenExpr = e };
+            }
+            int d = sc.Digits();
+            if (d < 0) throw Err("expected a CHARACTER length");
+            return Ty.Chr(d);
+        }
+
+        void DeclList(Ty t, bool typed)
+        {
+            do
+            {
+                string name = Ident();
+                var s = u.Get(name);
+                Ty mine = t;
+                if (typed && sc.Peek() == '*')
+                {
+                    sc.P++;
+                    if (t.IsChar) mine = CharLen();
+                    else
+                    {
+                        int n = sc.Peek() == '(' ? ParenDigits() : sc.Digits();
+                        mine = SizedLike(t, n);
+                    }
+                }
+                if (sc.Peek() == '(')
+                {
+                    if (s.IsArray) throw Err(name + " is already an array");
+                    s.Dims = Dims();
+                }
+                if (typed && sc.Peek() == '*' && t.IsChar) { sc.P++; mine = CharLen(); }
+                if (typed)
+                {
+                    if (s.Typed && s.DummyIndex < 0 && name != u.Name) throw Err(name + " already has a type");
+                    s.T = mine;
+                    s.Typed = true;
+                    s.DeclFile = rs.File; s.DeclLine = rs.Line;
+                }
+                if (sc.Peek() == '/')
+                {
+                    // INTEGER X /5/ (DEC extension): like DATA
+                    sc.P++;
+                    var d = new DataStmt { File = rs.File, Line = rs.Line };
+                    d.Targets.Add(new NameRef { Name = name });
+                    DataValues(d);
+                    u.Data.Add(d);
+                }
+            } while (AcceptOp(","));
+            ExpectEnd();
+        }
+
+        int ParenDigits() { sc.P++; int n = sc.Digits(); Expect(")"); return n; }
+
+        Ty SizedLike(Ty t, int n)
+        {
+            if (t.IsInt) return n switch { 1 => new Ty(BT.Int1), 2 => new Ty(BT.Int2), 4 => Ty.Int, 8 => new Ty(BT.Int8), _ => throw Err("bad INTEGER size") };
+            if (t.IsReal) return n switch { 4 => Ty.Real, 8 => Ty.Dbl, _ => throw Err("bad REAL size") };
+            if (t.IsCplx) return n switch { 8 => Ty.Cplx, 16 => Ty.DCplx, _ => throw Err("bad COMPLEX size") };
+            if (t.IsLog) return n switch { 1 => new Ty(BT.Log1), 2 => new Ty(BT.Log2), 4 => Ty.Log, _ => throw Err("bad LOGICAL size") };
+            throw Err("bad size");
+        }
+
+        List<Dim> Dims()
+        {
+            Expect("(");
+            var dims = new List<Dim>();
+            do
+            {
+                var d = new Dim();
+                if (sc.Peek() == '*') { sc.P++; d.Lo = One(); d.Hi = null; }
+                else
+                {
+                    var a = ParseExpr();
+                    if (AcceptOp(":"))
+                    {
+                        d.Lo = a;
+                        if (sc.Peek() == '*') { sc.P++; d.Hi = null; }
+                        else d.Hi = ParseExpr();
+                    }
+                    else { d.Lo = One(); d.Hi = a; }
+                }
+                dims.Add(d);
+            } while (AcceptOp(","));
+            Expect(")");
+            if (dims.Count > 7) throw Err("more than 7 dimensions");
+            return dims;
+        }
+
+        static Const One() => new Const { T = Ty.Int, I = 1 };
+
+        void Implicit()
+        {
+            if (sc.Accept("NONE")) { u.ImplicitNone = true; for (int i = 0; i < 26; i++) u.Implicit[i] = Ty.None; ExpectEnd(); return; }
+            do
+            {
+                if (!TypeKeyword(out Ty t)) throw Err("expected a type in IMPLICIT");
+                Expect("(");
+                do
+                {
+                    char a = Letter();
+                    char b = a;
+                    if (AcceptOp("-")) b = Letter();
+                    for (char c = a; c <= b; c++) u.Implicit[c - 'A'] = t;
+                } while (AcceptOp(","));
+                Expect(")");
+            } while (AcceptOp(","));
+            ExpectEnd();
+        }
+
+        char Letter()
+        {
+            char c = sc.Peek();
+            if (c < 'A' || c > 'Z') throw Err("expected a letter in IMPLICIT");
+            sc.P++;
+            return c;
+        }
+
+        void Parameter()
+        {
+            Expect("(");
+            do
+            {
+                string name = Ident();
+                Expect("=");
+                var s = u.Get(name);
+                s.IsParam = true;
+                s.ParamExpr = ParseExpr();
+                s.DeclFile = rs.File; s.DeclLine = rs.Line;
+            } while (AcceptOp(","));
+            Expect(")");
+            ExpectEnd();
+        }
+
+        void Common()
+        {
+            string block = "";
+            bool first = true;
+            for (; ; )
+            {
+                if (sc.Peek() == '/')
+                {
+                    sc.P++;
+                    if (sc.Peek() == '/') { sc.P++; block = ""; }
+                    else { block = Ident(); Expect("/"); }
+                }
+                else if (!first && sc.AtEnd) break;
+                var names = new List<string>();
+                do
+                {
+                    if (sc.Peek() == '/') break;
+                    string n = Ident();
+                    var s = u.Get(n);
+                    if (s.Common != null) throw Err(n + " is already in COMMON /" + s.Common + "/");
+                    s.Common = block;
+                    if (sc.Peek() == '(') s.Dims = Dims();
+                    names.Add(n);
+                } while (AcceptOp(","));
+                var ex = u.Commons.Find(c => c.block == block);
+                if (ex.names != null) ex.names.AddRange(names);
+                else u.Commons.Add((block, names));
+                first = false;
+                if (sc.AtEnd) break;
+                if (sc.Peek() != '/') throw Err("unexpected text in COMMON");
+            }
+        }
+
+        void Equivalence()
+        {
+            do
+            {
+                Expect("(");
+                var group = new List<NameRef>();
+                do
+                {
+                    var e = Primary() as NameRef;
+                    if (e == null) throw Err("expected a variable in EQUIVALENCE");
+                    group.Add(e);
+                } while (AcceptOp(","));
+                Expect(")");
+                if (group.Count < 2) throw Err("EQUIVALENCE needs at least two names");
+                u.Equivs.Add(group);
+            } while (AcceptOp(","));
+            ExpectEnd();
+        }
+
+        void Data()
+        {
+            for (; ; )
+            {
+                var d = new DataStmt { File = rs.File, Line = rs.Line };
+                do d.Targets.Add(DataTarget()); while (AcceptOp(","));
+                Expect("/");
+                DataValues(d);
+                u.Data.Add(d);
+                AcceptOp(",");
+                if (sc.AtEnd) break;
+            }
+        }
+
+        Expr DataTarget()
+        {
+            if (sc.Peek() == '(')
+            {
+                sc.P++;
+                var items = new List<Expr>();
+                for (; ; )
+                {
+                    items.Add(DataTarget());
+                    Expect(",");
+                    if (char.IsLetter(sc.Peek()))
+                    {
+                        int p0 = sc.P;
+                        string v = Ident();
+                        if (AcceptOp("="))
+                        {
+                            var id = new ImpliedDo { Items = items, Var = v, E1 = ParseExpr() };
+                            Expect(",");
+                            id.E2 = ParseExpr();
+                            if (AcceptOp(",")) id.E3 = ParseExpr();
+                            Expect(")");
+                            return id;
+                        }
+                        sc.P = p0;
+                    }
+                }
+            }
+            var e = Primary();
+            if (e is not NameRef) throw Err("expected a variable in DATA");
+            return e;
+        }
+
+        /// <summary>Values up to the closing slash: [r*]constant, ...</summary>
+        void DataValues(DataStmt d)
+        {
+            do
+            {
+                Expr rep = null;
+                Expr v = DataConst();
+                if (AcceptOp("*"))
+                {
+                    rep = v;
+                    v = DataConst();
+                }
+                d.Values.Add((rep, v));
+            } while (AcceptOp(","));
+            Expect("/");
+        }
+
+        Expr DataConst()
+        {
+            bool neg = false;
+            if (AcceptOp("-")) neg = true;
+            else AcceptOp("+");
+            Expr e;
+            if (sc.Peek() == '(')
+            {
+                // complex constant
+                sc.P++;
+                var re = DataConst();
+                Expect(",");
+                var im = DataConst();
+                Expect(")");
+                e = new Binary { Op = "CMPLX", A = re, B = im };
+            }
+            else e = Primary();
+            return neg ? new Unary { Op = "-", X = e } : e;
+        }
+
+        // ================================================================ executable statements
+
+        Stmt ParseExec(int label)
+        {
+            // IF
+            if (sc.StartsWith("IF("))
+            {
+                int close = sc.Match(sc.P + 2);
+                if (close < 0) throw Err("missing ) in IF");
+                char after = close + 1 < sc.C.Length ? sc.C[close + 1] : '\0';
+                if (after != '=')
+                {
+                    sc.P += 3;
+                    var cond = ParseExpr();
+                    Expect(")");
+                    if (sc.Rest == "THEN")
+                    {
+                        var ib = Mark(new IfBlock());
+                        var body = new List<Stmt>();
+                        ib.Arms.Add((cond, body, rs.File, rs.Line));
+                        Add(ib, label);
+                        stack.Push((ib, cur));
+                        cur = body;
+                        return null;
+                    }
+                    if (char.IsDigit(sc.Peek()))
+                    {
+                        var ai = Mark(new ArithIf { X = cond });
+                        ai.Neg = Label();
+                        Expect(","); ai.Zero = Label();
+                        if (AcceptOp(",")) ai.Pos = Label(); else ai.Pos = ai.Zero; // two-way IF (old extension)
+                        ExpectEnd();
+                        return ai;
+                    }
+                    if (sc.AtEnd) throw Err("nothing after IF (...)");
+                    var then = ParseExec(-1);
+                    if (then == null || then is DoLoop || then is DoWhile || then is IfBlock || then is EndStmt)
+                        throw Err("this statement can't follow a logical IF");
+                    then.File = rs.File; then.Line = rs.Line;
+                    return Mark(new LogicalIf { Cond = cond, Then = then });
+                }
+            }
+            if (sc.StartsWith("ELSEIF("))
+            {
+                var ib = TopIf("ELSE IF");
+                sc.P += 7;
+                var cond = ParseExpr();
+                Expect(")");
+                if (!sc.Accept("THEN") || !sc.AtEnd) throw Err("ELSE IF (...) must end with THEN");
+                var body = new List<Stmt>();
+                ib.Arms.Add((cond, body, rs.File, rs.Line));
+                cur = body;
+                return null;
+            }
+            if (sc.C == "ELSE")
+            {
+                var ib = TopIf("ELSE");
+                if (ib.Else != null) throw Err("two ELSEs in one IF block");
+                ib.Else = new List<Stmt>();
+                ib.ElseFile = rs.File; ib.ElseLine = rs.Line;
+                cur = ib.Else;
+                return null;
+            }
+            if (sc.C == "ENDIF")
+            {
+                var ib = TopIf("END IF");
+                ib.EndLine = rs.Line;
+                cur = stack.Pop().outer;
+                if (label > 0)
+                {
+                    // a label on END IF: the jump target is just after the block
+                    var c = Mark(new ContinueStmt());
+                    Add(c, label);
+                }
+                return null;
+            }
+            if (sc.C == "ENDDO")
+            {
+                if (stack.Count == 0 || stack.Peek().frame is IfBlock) throw Err("END DO without DO");
+                var f = stack.Peek().frame;
+                if (label > 0)
+                {
+                    var c = Mark(new ContinueStmt { Label = label });
+                    cur.Add(c);
+                }
+                if (f is DoLoop d) d.EndLine = rs.Line; else ((DoWhile)f).EndLine = rs.Line;
+                cur = stack.Pop().outer;
+                if (label > 0) CloseDoLoops(label);
+                return null;
+            }
+
+            // assignment (anything with a top-level = and no top-level comma after it)
+            int eq = sc.TopLevel('=', sc.P);
+            if (eq > 0 && sc.TopLevel(',', eq) < 0 && !sc.StartsWith("DOWHILE("))
+            {
+                var lhs = Primary();
+                if (lhs is not NameRef) throw Err("can't assign to this");
+                Expect("=");
+                var rhs = ParseExpr();
+                ExpectEnd();
+                return Mark(new AssignStmt { Lhs = lhs, Rhs = rhs });
+            }
+
+            // DO
+            if (sc.StartsWith("DO"))
+            {
+                int save = sc.P;
+                sc.P += 2;
+                int term = sc.Digits();
+                AcceptOp(",");
+                if (sc.Accept("WHILE("))
+                {
+                    sc.P--;
+                    Expect("(");
+                    var dw = Mark(new DoWhile { Cond = ParseExpr(), Term = term });
+                    Expect(")");
+                    ExpectEnd();
+                    Add(dw, label);
+                    stack.Push((dw, cur));
+                    cur = dw.Body;
+                    return null;
+                }
+                if (char.IsLetter(sc.Peek()) && sc.TopLevel('=', sc.P) > 0)
+                {
+                    var d = Mark(new DoLoop { Term = term });
+                    d.Var = Ident();
+                    Expect("=");
+                    d.E1 = ParseExpr();
+                    Expect(",");
+                    d.E2 = ParseExpr();
+                    if (AcceptOp(",")) d.E3 = ParseExpr();
+                    ExpectEnd();
+                    Add(d, label);
+                    stack.Push((d, cur));
+                    cur = d.Body;
+                    return null;
+                }
+                sc.P = save;
+            }
+
+            if (sc.Accept("CALL"))
+            {
+                var c = Mark(new CallStmt { Name = Ident(), Args = new List<Expr>() });
+                if (AcceptOp("("))
+                {
+                    if (!AcceptOp(")"))
+                    {
+                        do c.Args.Add(Argument()); while (AcceptOp(","));
+                        Expect(")");
+                    }
+                }
+                ExpectEnd();
+                return c;
+            }
+            if (sc.StartsWith("GOTO") || sc.StartsWith("GO"))
+            {
+                int save = sc.P;
+                if (!sc.Accept("GOTO")) { sc.P = save; }
+                else
+                {
+                    if (char.IsDigit(sc.Peek()))
+                    {
+                        var g = Mark(new GotoStmt { Target = Label() });
+                        ExpectEnd();
+                        return g;
+                    }
+                    if (sc.Peek() == '(')
+                    {
+                        sc.P++;
+                        var targets = new List<int>();
+                        do targets.Add(Label()); while (AcceptOp(","));
+                        Expect(")");
+                        AcceptOp(",");
+                        var cg = Mark(new ComputedGoto { Targets = targets, Index = ParseExpr() });
+                        ExpectEnd();
+                        return cg;
+                    }
+                    if (char.IsLetter(sc.Peek()))
+                    {
+                        var ag = Mark(new AssignedGoto { Var = Ident(), Targets = new List<int>() });
+                        AcceptOp(",");
+                        if (AcceptOp("("))
+                        {
+                            do ag.Targets.Add(Label()); while (AcceptOp(","));
+                            Expect(")");
+                        }
+                        ExpectEnd();
+                        return ag;
+                    }
+                    sc.P = save;
+                }
+            }
+            if (sc.C.Substring(sc.P) == "CONTINUE") return Mark(new ContinueStmt());
+            if (sc.Accept("RETURN"))
+            {
+                var r = Mark(new ReturnStmt());
+                if (!sc.AtEnd) r.Alt = ParseExpr();
+                ExpectEnd();
+                return r;
+            }
+            if (sc.StartsWith("STOP") || sc.StartsWith("PAUSE"))
+            {
+                bool pause = sc.StartsWith("PAUSE");
+                int save = sc.P;
+                sc.P += pause ? 5 : 4;
+                string code = "";
+                if (!sc.AtEnd)
+                {
+                    var t = sc.Next();
+                    if (t.K == TK.Int) code = t.S;
+                    else if (t.K == TK.Str) code = Encoding.Latin1.GetString(t.Bytes);
+                    else { sc.P = save; goto notStop; }
+                }
+                if (!sc.AtEnd) { sc.P = save; goto notStop; }
+                return Mark(new StopStmt { Code = code, Pause = pause });
+            }
+        notStop:
+            if (sc.StartsWith("ASSIGN") && char.IsDigit(sc.Peek(6)))
+            {
+                sc.P += 6;
+                int lab = Label();
+                if (!sc.Accept("TO")) throw Err("expected TO in ASSIGN");
+                var a = Mark(new AssignLabel { Target = lab, Var = Ident() });
+                u.AssignedLabels.Add(lab);
+                u.Get(a.Var).AssignTarget = true;
+                ExpectEnd();
+                return a;
+            }
+            if (sc.StartsWith("WRITE(")) { sc.P += 5; return Io(false); }
+            if (sc.StartsWith("READ"))
+            {
+                int save = sc.P;
+                sc.P += 4;
+                if (sc.Peek() == '(') return Io(true);
+                // READ f [, list]
+                var io = Mark(new IoStmt { Read = true, Unit = null });
+                FormatSpec(io, PositionalFormat());
+                if (AcceptOp(",")) IoList(io);
+                ExpectEnd();
+                return io;
+            }
+            if (sc.StartsWith("PRINT"))
+            {
+                sc.P += 5;
+                var io = Mark(new IoStmt { Read = false, Unit = new Const { T = Ty.Int, I = 6 } });
+                FormatSpec(io, PositionalFormat());
+                if (AcceptOp(",")) IoList(io);
+                ExpectEnd();
+                return io;
+            }
+            foreach (var k in new[] { "OPEN", "CLOSE", "INQUIRE", "REWIND", "BACKSPACE", "ENDFILE" })
+            {
+                if (sc.StartsWith(k)) return FileOp(k);
+            }
+            throw Err("can't understand this statement");
+        }
+
+        IfBlock TopIf(string what)
+        {
+            if (stack.Count == 0 || stack.Peek().frame is not IfBlock ib) throw Err(what + " without IF ... THEN");
+            return ib;
+        }
+
+        int Label()
+        {
+            int n = sc.Digits();
+            if (n <= 0) throw Err("expected a statement label");
+            return n;
+        }
+
+        Expr Argument()
+        {
+            if (sc.Peek() == '*' || sc.Peek() == '&')
+            {
+                sc.P++;
+                return new NameRef { Name = "*", AltReturn = Label() };
+            }
+            return ParseExpr();
+        }
+
+        // ---------------- I/O ----------------
+
+        Expr PositionalFormat()
+        {
+            if (sc.Peek() == '*') { sc.P++; return new Star(); }
+            return ParseExpr();
+        }
+
+        void FormatSpec(IoStmt io, Expr f)
+        {
+            if (f is Star) io.Fmt = f;
+            else if (f is Const c && c.T.IsInt) { io.FmtLabel = (int)c.I; io.Fmt = f; }
+            else io.Fmt = f;
+        }
+
+        Stmt Io(bool read)
+        {
+            var io = Mark(new IoStmt { Read = read });
+            Expect("(");
+            int pos = 0;
+            bool haveUnit = false;
+            do
+            {
+                string key = null;
+                if (char.IsLetter(sc.Peek()))
+                {
+                    int p0 = sc.P;
+                    string id = Ident();
+                    if (sc.Peek() == '=' && sc.Peek(1) != '=') { sc.P++; key = id; }
+                    else sc.P = p0;
+                }
+                Expr v = sc.Peek() == '*' && (sc.Peek(1) == ',' || sc.Peek(1) == ')') ? StarTok() : ParseExpr();
+                if (key == null)
+                {
+                    key = pos == 0 ? "UNIT" : pos == 1 ? "FMT" : throw Err("too many positional items in " + (read ? "READ" : "WRITE"));
+                    pos++;
+                }
+                if (key == "UNIT") { io.Unit = v is Star ? null : v; haveUnit = true; }
+                else if (key == "FMT") FormatSpec(io, v);
+                else if (key == "NML") throw Err("NAMELIST I/O isn't supported yet");
+                else io.Spec[key] = v;
+            } while (AcceptOp(","));
+            Expect(")");
+            if (!haveUnit) throw Err("no unit in " + (read ? "READ" : "WRITE"));
+            if (!sc.AtEnd)
+            {
+                AcceptOp(",");
+                IoList(io);
+            }
+            ExpectEnd();
+            return io;
+        }
+
+        Expr StarTok() { sc.P++; return new Star(); }
+
+        void IoList(IoStmt io)
+        {
+            do io.Items.Add(IoItem()); while (AcceptOp(","));
+        }
+
+        Expr IoItem()
+        {
+            if (sc.Peek() != '(') return ParseExpr();
+            int p0 = sc.P;
+            sc.P++;
+            var items = new List<Expr> { IoItem() };
+            while (AcceptOp(","))
+            {
+                if (char.IsLetter(sc.Peek()))
+                {
+                    int p1 = sc.P;
+                    string v = Ident();
+                    if (sc.Peek() == '=' && sc.Peek(1) != '=')
+                    {
+                        sc.P++;
+                        var id = new ImpliedDo { Items = items, Var = v, E1 = ParseExpr() };
+                        Expect(",");
+                        id.E2 = ParseExpr();
+                        if (AcceptOp(",")) id.E3 = ParseExpr();
+                        Expect(")");
+                        return id;
+                    }
+                    sc.P = p1;
+                }
+                items.Add(IoItem());
+            }
+            // just a parenthesized expression (or a complex constant)
+            sc.P = p0;
+            return ParseExpr();
+        }
+
+        Stmt FileOp(string kind)
+        {
+            sc.P += kind.Length;
+            var f = Mark(new FileStmt { Kind = kind });
+            if (sc.Peek() == '(' && (kind != "REWIND" && kind != "BACKSPACE" && kind != "ENDFILE" || LooksLikeSpecList()))
+            {
+                sc.P++;
+                int pos = 0;
+                do
+                {
+                    string key = null;
+                    if (char.IsLetter(sc.Peek()))
+                    {
+                        int p0 = sc.P;
+                        string id = Ident();
+                        if (sc.Peek() == '=' && sc.Peek(1) != '=') { sc.P++; key = id; }
+                        else sc.P = p0;
+                    }
+                    var v = ParseExpr();
+                    if (key == null)
+                    {
+                        if (pos++ > 0) throw Err("only the unit can be given without a keyword");
+                        key = "UNIT";
+                    }
+                    f.Spec[key] = v;
+                } while (AcceptOp(","));
+                Expect(")");
+            }
+            else f.Spec["UNIT"] = ParseExpr();
+            ExpectEnd();
+            if (!f.Spec.ContainsKey("UNIT") && !(kind == "INQUIRE" && f.Spec.ContainsKey("FILE"))) throw Err(kind + " without a unit");
+            return f;
+        }
+
+        bool LooksLikeSpecList()
+        {
+            int close = sc.Match(sc.P);
+            return close == sc.C.Length - 1;
+        }
+
+        /// <summary>FORMAT text from the raw statement: the parenthesized list with blanks removed
+        /// outside character constants and Hollerith fields (case kept).</summary>
+        string FormatText(string raw)
+        {
+            int i = 0, n = 0;
+            while (i < raw.Length && n < 6) { if (raw[i] != ' ' && raw[i] != '\t') n++; i++; }
+            while (i < raw.Length && raw[i] != '(') i++;
+            var sb = new StringBuilder();
+            char prev = '(';
+            for (; i < raw.Length; i++)
+            {
+                char c = raw[i];
+                if (c == '\'' || c == '"')
+                {
+                    sb.Append(c);
+                    for (i++; i < raw.Length; i++)
+                    {
+                        sb.Append(raw[i]);
+                        if (raw[i] == c)
+                        {
+                            if (i + 1 < raw.Length && raw[i + 1] == c) { sb.Append(c); i++; continue; }
+                            break;
+                        }
+                    }
+                    prev = c;
+                    continue;
+                }
+                if (c == '!') break;
+                if (c == ' ' || c == '\t') continue;
+                if (char.IsDigit(c) && (prev == '(' || prev == ',' || prev == '/' || prev == ':' || prev == 'P' || prev == 'p'))
+                {
+                    int j = i, cnt = 0;
+                    while (j < raw.Length && (char.IsDigit(raw[j]) || raw[j] == ' ')) { if (raw[j] != ' ') cnt = cnt * 10 + raw[j] - '0'; j++; }
+                    if (j < raw.Length && (raw[j] == 'H' || raw[j] == 'h'))
+                    {
+                        sb.Append(cnt.ToString(CultureInfo.InvariantCulture)).Append('H');
+                        j++;
+                        for (int k = 0; k < cnt; k++, j++) sb.Append(j < raw.Length ? raw[j] : ' ');
+                        i = j - 1;
+                        prev = 'H';
+                        continue;
+                    }
+                }
+                sb.Append(c);
+                prev = c;
+            }
+            string s = sb.ToString();
+            int last = s.LastIndexOf(')');
+            return last >= 0 ? s.Substring(0, last + 1) : s;
+        }
+
+        // ================================================================ expressions
+
+        public Expr ParseExpr() => Eqv();
+
+        Expr Eqv()
+        {
+            var a = Or();
+            for (; ; )
+            {
+                if (AcceptDot("EQV")) a = new Binary { Op = "EQV", A = a, B = Or() };
+                else if (AcceptDot("NEQV") || AcceptDot("XOR")) a = new Binary { Op = "NEQV", A = a, B = Or() };
+                else return a;
+            }
+        }
+
+        Expr Or()
+        {
+            var a = And();
+            while (AcceptDot("OR")) a = new Binary { Op = "OR", A = a, B = And() };
+            return a;
+        }
+
+        Expr And()
+        {
+            var a = Not();
+            while (AcceptDot("AND")) a = new Binary { Op = "AND", A = a, B = Not() };
+            return a;
+        }
+
+        Expr Not()
+        {
+            if (AcceptDot("NOT")) return new Unary { Op = "NOT", X = Not() };
+            return Rel();
+        }
+
+        Expr Rel()
+        {
+            var a = Concat();
+            var t = sc.PeekTok();
+            string op = null;
+            if (t.K == TK.DotOp && (t.S == "EQ" || t.S == "NE" || t.S == "LT" || t.S == "LE" || t.S == "GT" || t.S == "GE")) op = t.S;
+            else if (t.K == TK.Op)
+                op = t.S switch { "==" => "EQ", "/=" => "NE", "<" => "LT", "<=" => "LE", ">" => "GT", ">=" => "GE", _ => null };
+            if (op == null) return a;
+            sc.Next();
+            return new Binary { Op = op, A = a, B = Concat() };
+        }
+
+        Expr Concat()
+        {
+            var a = Add();
+            while (sc.Peek() == '/' && sc.Peek(1) == '/') { sc.P += 2; a = new Binary { Op = "//", A = a, B = Add() }; }
+            return a;
+        }
+
+        Expr Add()
+        {
+            Expr a;
+            if (sc.Peek() == '-') { sc.P++; a = new Unary { Op = "-", X = Mul() }; }
+            else if (sc.Peek() == '+') { sc.P++; a = Mul(); }
+            else a = Mul();
+            for (; ; )
+            {
+                if (sc.Peek() == '+') { sc.P++; a = new Binary { Op = "+", A = a, B = Mul() }; }
+                else if (sc.Peek() == '-') { sc.P++; a = new Binary { Op = "-", A = a, B = Mul() }; }
+                else return a;
+            }
+        }
+
+        Expr Mul()
+        {
+            var a = Pow();
+            for (; ; )
+            {
+                if (sc.Peek() == '*' && sc.Peek(1) != '*') { sc.P++; a = new Binary { Op = "*", A = a, B = Pow() }; }
+                else if (sc.Peek() == '/' && sc.Peek(1) != '/') { sc.P++; a = new Binary { Op = "/", A = a, B = Pow() }; }
+                else return a;
+            }
+        }
+
+        Expr Pow()
+        {
+            var a = Primary();
+            if (sc.Peek() == '*' && sc.Peek(1) == '*')
+            {
+                sc.P += 2;
+                Expr b;
+                if (sc.Peek() == '-') { sc.P++; b = new Unary { Op = "-", X = Pow() }; }
+                else if (sc.Peek() == '+') { sc.P++; b = Pow(); }
+                else b = Pow();
+                return new Binary { Op = "**", A = a, B = b };
+            }
+            return a;
+        }
+
+        Expr Primary()
+        {
+            // unary minus inside a term (a*-b), accepted like most compilers
+            if (sc.Peek() == '-') { sc.P++; return new Unary { Op = "-", X = Pow() }; }
+            if (sc.Peek() == '+') { sc.P++; return Pow(); }
+            if (sc.Peek() == '(')
+            {
+                sc.P++;
+                var e = ParseExpr();
+                if (AcceptOp(","))
+                {
+                    var im = ParseExpr();
+                    Expect(")");
+                    return new Binary { Op = "CMPLX", A = e, B = im };
+                }
+                Expect(")");
+                return new Unary { Op = "()", X = e };
+            }
+            var t = sc.Next();
+            switch (t.K)
+            {
+                case TK.Int:
+                    {
+                        if (!long.TryParse(t.S, NumberStyles.None, CultureInfo.InvariantCulture, out long v)) throw Err("integer constant too big: " + t.S);
+                        return new Const { T = v > int.MaxValue ? new Ty(BT.Int8) : Ty.Int, I = v, Text = t.S };
+                    }
+                case TK.Real:
+                    {
+                        string s = t.S.Replace('D', 'E').Replace('Q', 'E');
+                        bool dbl = t.S.Contains('D') || t.S.Contains('Q');
+                        double v = dbl ? double.Parse(s, CultureInfo.InvariantCulture) : float.Parse(s, CultureInfo.InvariantCulture);
+                        return new Const { T = dbl ? Ty.Dbl : Ty.Real, D = v, Text = t.S };
+                    }
+                case TK.Logical:
+                    return new Const { T = Ty.Log, L = t.S == "TRUE" };
+                case TK.Str:
+                    return new Const { T = Ty.Chr(t.Bytes.Length), S = t.Bytes, Hollerith = t.Hollerith };
+                case TK.Ident:
+                    return NameTail(t.S);
+                default:
+                    throw Err(t.K == TK.End ? "the statement ends where a value was expected (is something missing, or past column 72?)"
+                                            : "unexpected '" + t + "' in an expression");
+            }
+        }
+
+        Expr NameTail(string name)
+        {
+            var r = new NameRef { Name = name };
+            if (sc.Peek() != '(') return r;
+            sc.P++;
+            var args = new List<Expr>();
+            bool colon = false;
+            Expr lo = null, hi = null;
+            if (sc.Peek() == ')') { sc.P++; r.Args = args; return r; }
+            // first item may be a substring range
+            if (sc.Peek() == ':') { sc.P++; colon = true; if (sc.Peek() != ')') hi = ParseExpr(); }
+            else
+            {
+                var a = Argument();
+                if (sc.Peek() == ':' ) { sc.P++; colon = true; lo = a; if (sc.Peek() != ')') hi = ParseExpr(); }
+                else args.Add(a);
+            }
+            if (colon)
+            {
+                Expect(")");
+                r.HasSub = true; r.Lo = lo; r.Hi = hi;
+                return r;
+            }
+            while (AcceptOp(",")) args.Add(Argument());
+            Expect(")");
+            r.Args = args;
+            if (sc.Peek() == '(')
+            {
+                // substring of an array element / function result
+                int close = sc.Match(sc.P);
+                int colonAt = sc.TopLevel(':', sc.P + 1);
+                if (colonAt > sc.P && colonAt < close)
+                {
+                    sc.P++;
+                    if (sc.Peek() != ':') r.Lo = ParseExpr();
+                    Expect(":");
+                    if (sc.Peek() != ')') r.Hi = ParseExpr();
+                    Expect(")");
+                    r.HasSub = true;
+                }
+            }
+            return r;
+        }
+
+        // ================================================================ helpers
+
+        string Ident()
+        {
+            var t = sc.Next();
+            if (t.K != TK.Ident) throw Err("expected a name, found '" + t + "'");
+            return t.S;
+        }
+
+        bool AcceptOp(string op)
+        {
+            if (op == "/" && sc.StartsWith("//")) return false;
+            if (op == "*" && sc.StartsWith("**")) return false;
+            if (op == "=" && sc.StartsWith("==")) return false;
+            return sc.Accept(op);
+        }
+
+        bool AcceptDot(string name)
+        {
+            var t = sc.PeekTok();
+            if (t.K == TK.DotOp && t.S == name) { sc.Next(); return true; }
+            if (name == "AND" && t.K == TK.Op && t.S == "&") { sc.Next(); return true; }
+            return false;
+        }
+
+        void Expect(string op)
+        {
+            if (!sc.Accept(op))
+                throw Err("expected '" + op + "'" + (sc.AtEnd ? " at the end of the statement" : " before '" + Shorten(sc.Rest) + "'"));
+        }
+
+        static string Shorten(string s)
+        {
+            var sb = new StringBuilder();
+            for (int i = 0; i < s.Length && sb.Length < 20; i++)
+            {
+                if (s[i] == '\u0001') { sb.Append("'...'"); i++; continue; }
+                sb.Append(s[i]);
+            }
+            return sb.ToString();
+        }
+
+        void ExpectEnd()
+        {
+            if (!sc.AtEnd) throw Err("unexpected '" + Shorten(sc.Rest) + "'");
+        }
+    }
+}

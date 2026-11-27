@@ -1,0 +1,7 @@
+{
+  "profiles": {
+    "FortranApp1": {
+      "commandName": "Project"
+    }
+  }
+}

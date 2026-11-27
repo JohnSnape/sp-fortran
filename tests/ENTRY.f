@@ -1,0 +1,45 @@
+C     ENTRY.F - SUBPROGRAMS WITH SEVERAL ENTRY POINTS
+      PROGRAM ENTRYT
+      REAL STACK(10), V, AREA, PERIM, R
+      INTEGER N
+      COMMON /STK/ N
+C     A SMALL STACK: ONE SUBROUTINE, THREE WAYS IN
+      CALL INIT
+      CALL PUSH(STACK, 1.5)
+      CALL PUSH(STACK, 2.5)
+      CALL PUSH(STACK, 4.0)
+      CALL POP(STACK, V)
+      WRITE (6, 100) 'POPPED', V, N
+      CALL POP(STACK, V)
+      WRITE (6, 100) 'POPPED', V, N
+  100 FORMAT (1X, A, F8.2, I4)
+C     A FUNCTION WITH AN ENTRY: SHARED SETUP, DIFFERENT RESULTS
+      R = 2.0
+      WRITE (6, 101) 'AREA', AREA(R)
+      WRITE (6, 101) 'PERIMETER', PERIM(R)
+  101 FORMAT (1X, A, F10.4)
+      END
+C
+      SUBROUTINE INIT
+      REAL S(*), X
+      INTEGER N
+      COMMON /STK/ N
+      N = 0
+      RETURN
+      ENTRY PUSH(S, X)
+      N = N + 1
+      S(N) = X
+      RETURN
+      ENTRY POP(S, X)
+      X = S(N)
+      N = N - 1
+      END
+C
+      REAL FUNCTION AREA(R)
+      REAL R, PI
+      PARAMETER (PI = 3.14159265)
+      AREA = PI * R * R
+      RETURN
+      ENTRY PERIM(R)
+      PERIM = 2.0 * PI * R
+      END

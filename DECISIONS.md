@@ -1,0 +1,176 @@
+# SP Fortran: decisions log
+
+Every design decision and trade-off, newest last. **User's call** marks decisions the user made;
+the rest are engineering calls made during the spikes and can be revisited.
+
+## 2026-11-25: before spike 1
+
+- **User's call:** Fortran 77 is the next language after SP COBOL and SP Basic, for Visual Studio
+  2022 (the order Harbour, Fortran, QBasic came from the feasibility checks in
+  `D:\CALUDE CODE\language-ports`; QBasic was done first).
+- **Name: SP Fortran** (code names `SpFortran.*`), following SP COBOL and SP Basic. Not confirmed
+  by the user yet; easy to change before the first GitHub push.
+- **Licences** (from `language-ports\fortran\FORTRAN-FEASIBILITY.md`): f2c and libf2c carry the
+  AT&T/Lucent/Bellcore permissive notice (MIT-like plus a no-endorsement clause). The runtime
+  ports libf2c and keeps that notice in `THIRD-PARTY-NOTICES.md`. Our own code is MIT.
+
+## Spike 1
+
+- **A new C# compiler instead of forking f2c** (the feasibility report proposed changing f2c's C
+  output stage). Reasons: SP Basic showed a hand-written C# front end gets to real programs fast;
+  f2c's pass 2 works on C-shaped trees (pointers, `*n`, `i__1` temporaries) that would have to be
+  un-picked to get typed C# with `ref` parameters; f2c needs MSYS2 gcc in `-std=gnu89` mode to
+  build, which users would then need too. One `dotnet` tool is simpler to ship. f2c stays as the
+  **test oracle**, and libf2c is still the spec for the runtime.
+- **Test oracle: f2c -R -a + gcc + libf2c** (built from netlib in `D:\lp-build`). `-R` keeps
+  REAL arithmetic in single precision, as Fortran says (f2c's default promotes it to double).
+  `-a` makes local variables automatic, matching our default (below). gcc needs `-fcommon` so
+  COMMON blocks in two source files link. Tests compare standard output byte for byte, the exit
+  status (zero or not), and any data files listed in `tests\NAME.files`.
+- **Output looks like Unix f77 / f2c**: `E` editing prints `.17321E+01` with no leading zero (both
+  forms are legal Fortran 77; gfortran prints `0.17321E+01`), list-directed REAL output is
+  `%.9G` with a forced decimal point (`-2.5`, `3.`). The FORMAT engine is libf2c's `fmt.c`,
+  `wrtfmt.c`, `wref.c` and `rdfmt.c` ported line by line, so every edit descriptor, scale
+  factor, reversion rule and `****` overflow matches. A compatibility switch for gfortran or VAX
+  style can come later if users ask.
+- **Fixed form, columns 7-72.** Columns 73-80 (card sequence numbers) are ignored, as f2c does;
+  `--long-lines` lifts the limit. Also accepted: DEC tab format, `!` comments, lower case, `D`
+  debug lines as comments, INCLUDE.
+- **Blanks don't matter** outside character constants: each statement is compressed (strings
+  pulled out, blanks removed, upper-cased) and classified the classic way (a top-level `=` with
+  no top-level comma after it is an assignment, so `DO 10 I = 1.5` assigns to `DO10I`).
+  Hollerith `nH...` is recognised after `(`, `,`, `/`, `=`, and after `*` in DATA.
+- **Structured C# for DO and block IF**, not SP Basic's flat `goto` lowering. Fortran 77 forbids
+  jumping into a DO range or an IF block, and C# allows jumps out of blocks and within them, so
+  f2c-style structured output is legal C#. A DO's terminal statement (`10 CONTINUE`) sits at the
+  end of the innermost loop body that ends there, so `GO TO 10` from inside means "next
+  iteration". Old code that jumps *into* a loop or IF block (pre-F77 "extended range") will get
+  a C# compile error mapped to the Fortran line; none of the tests needed it.
+- **DO loops**: integer variable with step +1/-1 becomes `for (lim = e2, I = e1; I <= lim; I++)`;
+  any other step or a REAL variable uses the Fortran 77 trip count, worked out once. The
+  variable's value after the loop is what Fortran 77 says.
+- **Local variables are automatic** (C# locals, start at zero), except those in SAVE or DATA,
+  which become static fields. `--save` makes every local static, like VAX FORTRAN and the old
+  Unix f77 did, for programs that rely on values surviving between calls. Main program variables
+  are ordinary locals, so the VS Locals window shows them.
+- **Names stay Fortran names**, upper-cased (`TABLE`, `ISUM`), so the debugger shows them. Only
+  generated helpers start with `__`.
+- **Storage model:**
+  - Local arrays are plain .NET arrays (`float[] A`), indexed 0-based column-major
+    (`A[(I - 1) + (J - 1) * 10]`).
+  - COMMON blocks and EQUIVALENCE groups are `byte[]` blocks laid out as Fortran says (members in
+    order, **no padding**; f2c's C structs pad for alignment, so mixed-type COMMON could differ
+    from f2c in odd cases). Members are views: scalars are `ref` locals
+    (`ref int N = ref Storage.At<int>(__c_SHARED, 0)`), arrays are `FArr<T>` over the bytes,
+    CHARACTER is `FStr` over the bytes. Each COMMON block is as long as its longest declaration.
+  - LOGICAL is `bool` in C# but takes 4 bytes in COMMON/EQUIVALENCE (`FArr` has a stride).
+  - Array dummy arguments are `FArr<T>` (an array plus a starting element), so passing `A(K,J)`
+    passes the column from that element on (sequence association), as LINPACK-style code
+    expects. Adjustable bounds (`A(LDA,*)`) are worked out once at entry.
+  - Scalar dummies are `ref` parameters. An expression, a constant, or a variable of another type
+    goes through `__F.Tmp()` (a fresh cell), so the callee can't change a constant.
+  - CHARACTER values are bytes (Latin-1), `FStr` = (buffer, offset, length). A substring is a view,
+    so `LINE(6:9) = 'ABCD'` writes into LINE. `CHARACTER*(*)` dummies take the actual's length.
+- **REAL stays single precision**; intrinsic functions on REAL go through the double-precision
+  function and round back (`(float)Math.Sin(x)`), which is what the f2c-compiled C does.
+  `X**k` for a constant k is multiplied out in f2c's order (`putpower`), other integer powers use
+  libf2c's `pow_ri`/`pow_di` (computed in double). This is why the numeric tests match to the
+  last bit.
+- **Integer overflow wraps** (C# default, as in C). Integer division by zero stops the program
+  with "Integer divide by zero."
+- **Statement functions are expanded in place** (each dummy replaced by the converted actual),
+  because a C# local function can't capture the `ref` locals that COMMON members are.
+- **Records end in CR LF** on Windows, for standard output and files, as the C runtime's text mode
+  writes them; input accepts CR LF or LF.
+- **A last line without a newline is still a record.** libf2c reports end-of-file on that READ
+  (even though it read the data) when the file has no final newline; we report it on the next
+  READ instead. Files saved by Notepad often end without a newline.
+- **Run-time errors** print libf2c's messages ("fmt: read unexpected character / apparent state:
+  unit 5 (unnamed) / last format: ...") to standard error, unless ERR=/END=/IOSTAT= is given.
+- **Test safety net**: `SPFORTRAN_TIME_LIMIT=seconds` stops a runaway program (exit code 124);
+  the test runner sets it to 20. The tools never kill processes.
+
+## Spike 2
+
+- **User's call:** start spike 2 (2026-11-26).
+- **Oracle switched to f2c -K + gcc -std=gnu89.** gcc 16 rejects f2c's ANSI prototypes when a
+  program passes one array as two types (legal Fortran 77). All spike-1 expected outputs were
+  rebuilt and were byte-identical.
+- **Hand-checked override for an f2c bug:** with `-R`, an INTRINSIC REAL function passed as an
+  argument is passed as the C double-precision function, and the result is garbage
+  (`tests\PROCS.f77.out` holds the right answer). Fortran 77 semantics win over f2c, as QB 4.5
+  wins over QB64 in SP Basic.
+- **Unformatted and direct-access files follow libf2c byte for byte**: 4-byte record lengths
+  around each unformatted sequential record; RECL in bytes; formatted direct records padded with
+  blanks and no newline; a short direct-access record is end of file reported through ERR=
+  (libf2c is built without `Pad_UDread`). With no FORM=, a file opened with RECL= is
+  unformatted (libf2c's rule).
+- **INQUIRE answers what libf2c answers**, quirks included: an unused unit number "exists" and
+  reads as UNFORMATTED, and a unit keeps its FORM/RECL after CLOSE. Values libf2c leaves alone
+  (ACCESS of an unconnected unit, RECL of an unknown file) leave the variable alone.
+- **I/O status routing copies f2c's generated code** (only ERR= or only END=: any nonzero
+  status jumps there; otherwise by sign; IOSTAT= limits jumps to its own sign).
+- **Dummy procedures are delegates** typed from use: the first call of the dummy inside the
+  subprogram, or the procedure a caller passes, fixes the signature, and the emitter unifies them
+  across the program in dry-run passes (up to 6) before the real one. A dummy that is never
+  called and only passed on gets the signature of where it goes. Fortran 77 requires EXTERNAL
+  (or INTRINSIC) on a procedure name passed as an argument; SP Fortran relies on that.
+- **A scalar passed to an array dummy is boxed**: the variable is a `ref` into a one-element
+  `FArr` over bytes for its whole life, so the callee writes straight into it (no copy-back
+  step) and the debugger still shows it as a plain variable.
+- **An array passed as another type becomes byte-backed** (`FArr<T>` over `byte[]`) for its
+  whole life, so every routine sees the same bytes, as on the old machines. Arrays that are never
+  passed that way stay plain .NET arrays.
+- **ENTRY is a master method plus wrappers**, as f2c does it, rather than duplicating the body.
+
+## Spike 3 (FCVS)
+
+- **User's call:** download the NIST FCVS Fortran 77 suite (2026-11-26). netlib no longer has
+  it and NIST's page is gone; it came from the GitHub mirror gklimowicz/FCVS (Arnaud Desitter's
+  FCVS 2.1 distribution). Kept outside the repo, like SP Basic's QB64 corpus.
+- **The FCVS runner repairs one mirror defect**: 40 files have a duplicated `PROGRAM` line; the
+  runner drops it from the copy it compiles. The original files are untouched.
+- **Backward T/TL on input keeps the record in memory** instead of seeking the file. This
+  differs from libf2c on purpose: libf2c's seek fails on pipes and the keyboard, and gives a false
+  end of file on files when a character is pushed back. `tests\CORPUS1.f77.out` holds the
+  Fortran 77 answer. The runner now treats a hand-checked output as also overriding f2c's exit
+  status.
+- **ENDFILE on an unconnected unit follows libf2c** (creates an empty `fort.N`, leaves the
+  unit unconnected).
+- FM909's five self-reported FAILs are kept as they are: they differ from FCVS's sample string
+  only in ways its notes permit (no leading zero, E for D), and they match f2c.
+
+## Spike 4 (Visual Studio)
+
+- **User's call:** Visual Studio integration next (2026-11-26).
+- **Same shape as SP COBOL**: an MSBuild SDK package (`<Project Sdk="SpFortran.Sdk/0.1.0" />`)
+  in a local feed under `%LOCALAPPDATA%\SP Fortran\feed`, a `dotnet new` template, a VSIX, and
+  `tools\install.ps1`. The SDK ships the framework-dependent `spfortran.exe` (needs the .NET 9
+  runtime, which the .NET 9 SDK the user needs anyway includes), not a self-contained one.
+- **All Fortran files in a project are one program**, compiled together into one C# file
+  (Program.f first, then by name), because Fortran links subprograms across files.
+- **The editor is MEF only** (content type `SPFortran77` for .f/.for/.f77; .inc is left alone
+  because other languages use it): colours and column guides, no package, no commands. There
+  is no sequence-number editing like SP COBOL's: Fortran columns 73-80 are optional card numbers,
+  shown grey and otherwise ignored.
+- **Generated code: a Fortran statement is one stepping point**, and its `#line` uses the C# 10
+  span form so the debugger highlights the Fortran statement's own columns.
+- **The user's VS 2022 suggests upgrading to VS 2026**: both are supported (VSIX range
+  [17.0,19.0)), and both pass the in-VS test; VS 2026 Professional 18.0.1 is already installed
+  on this PC.
+
+## 2026-11-27: release candidate 0.1.0-rc.1
+
+- **Release candidate posted to GitHub for testers** (the user's call): public repo
+  JohnSnape/sp-fortran, a GitHub pre-release with one zip (install.ps1, the two packages, the
+  VSIX, a plain-text README). Not published to nuget.org or the Visual Studio Marketplace: the
+  installer's local feed is enough to try it, and the package names can still change.
+- **Version 0.1.0-rc.1** on both NuGet packages, and the template's project file names that exact
+  SDK version, so the final 0.1.0 can't be mixed up with the RC in the NuGet cache. The VSIX stays
+  0.1.0, because VSIX versions must be numeric.
+- **The dev scripts no longer assume this PC's drives**: build output goes to
+  `$env:SPFORTRAN_BUILD` (default `D:\spfortran-build` if present, else `%TEMP%`), and the
+  oracle's f2c location is `$F2C_DIR`.
+- **Checked before posting**: 13/13 regression tests, FCVS 190/192 identical with 0 diffs, a
+  clean install from the zip (template, build, run, an error message), and the in-VS test (13/13)
+  in both VS 2022 and VS 2026.

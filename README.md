@@ -1,0 +1,107 @@
+# SP Fortran
+
+Fortran 77 for .NET. Write `.f` files, build and run them with the .NET SDK, and debug them in
+Visual Studio 2022 or 2026: breakpoints, Locals, Watch and Step Over work on the Fortran source,
+not on generated code.
+
+The output of a compiled program is meant to be byte-identical to the same program built with
+the classic Unix `f77` (f2c + libf2c): same FORMAT editing, same list-directed output, same
+rounding. It is a sister project of SP COBOL and [SP Basic](https://github.com/JohnSnape/sp-basic).
+
+**Status: release candidate 0.1.0-rc.1.** Please try your own programs on it and
+[report what goes wrong](https://github.com/JohnSnape/sp-fortran/issues): a program that won't
+compile, output that differs from your usual compiler, or a crash.
+
+## How well it works
+
+- All of ANSI Fortran 77 except NAMELIST, including formatted, unformatted and direct-access
+  files, INQUIRE, internal files, ENTRY, alternate returns, COMMON and EQUIVALENCE, ASSIGN and
+  assigned GOTO, statement functions, and dummy procedures.
+- Common extensions: `DO WHILE`, `END DO`, `IMPLICIT NONE`, `INCLUDE`, `INTEGER*1/2/8`,
+  `LOGICAL*1/2`, `BYTE`, `REAL*8`, `COMPLEX*16`, `DOUBLE COMPLEX`, `!` comments, DEC tab-format
+  lines.
+- On the NIST FCVS Fortran 77 validation suite, 190 of the 192 programs produce output
+  byte-identical to f2c's. The other two can't be built by f2c, and they pass their own checks.
+- The Visual Studio editor extension colours Fortran (comments, keywords, intrinsics, strings,
+  labels, the continuation mark, sequence numbers in columns 73-80) and draws guides at
+  columns 6, 7 and 72.
+
+## Install
+
+You need Windows 10 or 11 and the [.NET 9 SDK](https://dot.net). Visual Studio 2022 or 2026 is
+optional.
+
+1. Download `SpFortran-0.1.0-rc.1.zip` from the
+   [Releases page](https://github.com/JohnSnape/sp-fortran/releases) and unzip it.
+2. Close Visual Studio, then run:
+
+   ```
+   powershell -ExecutionPolicy Bypass -File install.ps1
+   ```
+
+   It puts the compiler package in `%LOCALAPPDATA%\SP Fortran\feed`, installs the project
+   template, and starts Visual Studio's extension installer, which asks before installing.
+   Add `-NoEditor` to skip the Visual Studio part.
+
+## Your first program
+
+```
+dotnet new fortran -o Hello
+cd Hello
+dotnet run
+```
+
+In Visual Studio, use File > New > Project > **Fortran 77 Console App**. F5 runs the program,
+and you set breakpoints by clicking in the margin of a `.f` file.
+
+A project file is one line, `<Project Sdk="SpFortran.Sdk/0.1.0-rc.1" />`, plus the
+`nuget.config` the template makes. Every `.f`, `.for` and `.f77` file in the folder is part of
+the program. `.inc` files are INCLUDE files. You can set these options in a `<PropertyGroup>`:
+
+| Option | Effect |
+|---|---|
+| `<FortranSave>true</FortranSave>` | local variables keep their values between calls, as on VAX and many old compilers |
+| `<FortranLongLines>true</FortranLongLines>` | statements may run past column 72 |
+
+Compile errors appear in the Error List (or on the command line) at the Fortran file and line,
+with a hint for the common mistakes: code before column 7, text past column 72, a missing END,
+an undefined subroutine.
+
+## Known limits
+
+- NAMELIST, `REAL*16`, free-form source, and Fortran 90 are not supported. Neither are VAX
+  `STRUCTURE`/`RECORD` and Cray pointers.
+- Watch expressions in the debugger use C# syntax with 0-based indexes. To see the Fortran
+  element `TABLE(3)`, type `TABLE[2]`.
+- There is no IntelliSense (completion, go to definition) for Fortran names.
+- It has been tested on Windows only.
+
+## Reporting a bug
+
+Please include:
+- the smallest program that shows the problem;
+- what you expected, and if you have it, the output from another compiler;
+- what SP Fortran did, with the error message or output.
+
+Programs that read input or files need those files too.
+
+## Building from source
+
+- `tools\make-release.ps1` builds the SDK package, the template and the VSIX into `dist\`, and
+  zips them.
+- `tools\run-f.ps1 PROGRAM.f [MORE.f]` compiles and runs a program straight from the source
+  tree. Its switches are `-Save`, `-LongLines` and `-NoRun`.
+- `tools\run-tests.ps1` runs the regression tests. Each one is compared byte for byte with the
+  program built by netlib f2c and gcc (`tools\oracle.sh`; the expected outputs are kept in
+  `tests\expected`).
+- `tools\fcvs.sh` runs the FCVS suite.
+- `editor\vs-test\run-vs-test.ps1` drives a Visual Studio experimental instance.
+
+How it was built is described in [SPIKE1.md](SPIKE1.md) through [SPIKE4.md](SPIKE4.md), and
+design decisions are logged in [DECISIONS.md](DECISIONS.md).
+
+## Licence
+
+MIT (see [LICENSE](LICENSE)). The run-time library's I/O and intrinsics are ported from libf2c
+(AT&T, Lucent Technologies and Bellcore). Its notice is in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

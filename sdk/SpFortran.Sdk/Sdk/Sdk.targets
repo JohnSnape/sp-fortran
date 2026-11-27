@@ -1,0 +1,66 @@
+<Project>
+
+  <PropertyGroup>
+    <TargetFramework Condition="'$(TargetFramework)' == '' and '$(TargetFrameworks)' == ''">net9.0</TargetFramework>
+    <AssemblyName Condition="'$(AssemblyName)' == ''">$(MSBuildProjectName)</AssemblyName>
+  </PropertyGroup>
+
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+
+  <!-- ================================================================
+       Compiler and runtime inside this package
+       ================================================================ -->
+  <PropertyGroup>
+    <FortranCompiler Condition="'$(FortranCompiler)' == ''">$(FortranSdkRoot)tools\spfortran.exe</FortranCompiler>
+    <FortranRuntimeDir>$(FortranSdkRoot)spfrt\</FortranRuntimeDir>
+    <FortranGeneratedDir>$(IntermediateOutputPath)fortran\</FortranGeneratedDir>
+    <FortranSave Condition="'$(FortranSave)' == ''">false</FortranSave>
+    <FortranLongLines Condition="'$(FortranLongLines)' == ''">false</FortranLongLines>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="SpFortran.Runtime">
+      <HintPath>$(FortranRuntimeDir)SpFortran.Runtime.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <!-- show the Fortran sources in Solution Explorer (the .NET SDK lists them as None anyway) -->
+    <None Update="**\*.f;**\*.for;**\*.f77;**\*.inc" />
+  </ItemGroup>
+
+  <UsingTask TaskName="FortranCompile" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <Task>
+      <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)FortranCompile.cs" />
+    </Task>
+  </UsingTask>
+
+  <!-- ================================================================
+       Fortran -> C#  (before the C# compiler runs)
+       ================================================================ -->
+  <Target Name="FortranCompile" BeforeTargets="CoreCompile;GenerateMSBuildEditorConfigFileShouldRun"
+          DependsOnTargets="_FortranCollect">
+    <FortranCompile Sources="@(_FortranSource)" Includes="@(_FortranInclude)"
+                    Compiler="$(FortranCompiler)" OutputDir="$(FortranGeneratedDir)"
+                    ProjectDir="$(MSBuildProjectDirectory)" Save="$(FortranSave)" LongLines="$(FortranLongLines)">
+      <Output TaskParameter="Generated" ItemName="_FortranGenerated" />
+      <Output TaskParameter="MainClass" PropertyName="_FortranMainClass" />
+    </FortranCompile>
+    <ItemGroup>
+      <Compile Include="@(_FortranGenerated)" />
+      <FileWrites Include="@(_FortranGenerated)" />
+    </ItemGroup>
+    <PropertyGroup>
+      <StartupObject>$(_FortranMainClass)</StartupObject>
+    </PropertyGroup>
+  </Target>
+
+  <Target Name="_FortranCollect">
+    <ItemGroup>
+      <_FortranSource Include="@(None);@(Content)" Condition="'%(Extension)' == '.f' or '%(Extension)' == '.for' or '%(Extension)' == '.f77' or '%(Extension)' == '.F' or '%(Extension)' == '.FOR'" />
+      <_FortranInclude Include="@(None);@(Content)" Condition="'%(Extension)' == '.inc' or '%(Extension)' == '.INC'" />
+    </ItemGroup>
+    <Error Condition="'@(_FortranSource)' == ''" Code="SF0003"
+           Text="This project has no Fortran program. Add a .f file (for example Program.f) to the project folder." />
+  </Target>
+
+</Project>

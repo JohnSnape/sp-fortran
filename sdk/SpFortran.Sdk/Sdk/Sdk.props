@@ -1,0 +1,26 @@
+<!--
+  SpFortran.Sdk: build Fortran 77 programs as .NET apps.
+
+  A project file can be this small:
+
+    <Project Sdk="SpFortran.Sdk/0.1.0-rc.1" />
+
+  Every *.f, *.for and *.f77 file in the project folder is compiled, together, as one program
+  (a main program plus its subroutines and functions). *.inc files are INCLUDE files.
+  Options (set in a PropertyGroup):
+    <FortranSave>true</FortranSave>            local variables keep their values between calls
+    <FortranLongLines>true</FortranLongLines>  statements may run past column 72
+-->
+<Project>
+  <PropertyGroup>
+    <FortranSdkRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))\</FortranSdkRoot>
+    <!-- the generated C# is an implementation detail -->
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <!-- a Fortran project is a program (the .NET SDK would default to a library) -->
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+</Project>

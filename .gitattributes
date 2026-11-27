@@ -1,0 +1,6 @@
+# The tests compare bytes exactly (CRLF line ends, data files): never convert them
+tests/** -text
+*.f -text
+*.F -text
+# shell scripts must keep LF line ends, or bash fails on a Windows checkout
+*.sh text eol=lf

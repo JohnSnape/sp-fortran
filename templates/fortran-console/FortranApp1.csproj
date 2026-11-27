@@ -1,0 +1,10 @@
+<Project Sdk="SpFortran.Sdk/0.1.0-rc.1">
+
+  <!-- Every .f file in this folder is part of the program: the main program and its
+       subroutines and functions. Options:
+       <PropertyGroup>
+         <FortranSave>true</FortranSave>            locals keep their values between calls (VAX style)
+         <FortranLongLines>true</FortranLongLines>  statements may run past column 72
+       </PropertyGroup> -->
+
+</Project>

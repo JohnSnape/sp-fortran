@@ -1,0 +1,93 @@
+C     COMMONS.F - COMMON BLOCKS, EQUIVALENCE, DATA, BLOCK DATA
+      PROGRAM COMMNS
+      INTEGER I, NPTS
+      REAL XY(2, 5), TOTAL
+      CHARACTER*8 LABEL
+      COMMON /PTS/ NPTS, XY
+      COMMON /INFO/ LABEL, TOTAL
+      COMMON // IBLANK(3)
+      INTEGER IBLANK
+C     EQUIVALENCE: TWO VIEWS OF ONE ARRAY, AND A REAL'S BITS
+      REAL R(4), RR(2,2)
+      INTEGER IR
+      EQUIVALENCE (R(1), RR(1,1)), (R(4), IR)
+      INTEGER*2 HALF(2)
+      INTEGER WHOLE
+      EQUIVALENCE (WHOLE, HALF)
+      CHARACTER*8 WORD
+      CHARACTER*4 FIRST, LAST
+      EQUIVALENCE (WORD, FIRST), (WORD(5:8), LAST)
+C     DATA WITH IMPLIED DO AND REPEATS
+      INTEGER SQ(10), GRID(3,3)
+      CHARACTER*3 MONTHS(4)
+      LOGICAL FLAG
+      DOUBLE PRECISION DD
+      DATA (SQ(I), I = 1, 10) /1, 4, 9, 16, 25, 5*0/
+      DATA ((GRID(I,J), I = 1, 3), J = 1, 2) /6*7/, (GRID(I,3), I=1,3)
+     &     /1, 2, 3/
+      DATA MONTHS /'JAN', 'FEB', 'MAR', 'APRIL'/
+      DATA FLAG, DD /.TRUE., 2.5D0/
+C
+      WRITE (6, 100) 'BLOCK DATA', NPTS, LABEL, TOTAL, IBLANK
+      CALL FILL
+      CALL SUMUP
+      WRITE (6, 101) 'AFTER SUMUP', LABEL, TOTAL
+      WRITE (6, 102) ((XY(I,J), I = 1, 2), J = 1, NPTS)
+C
+      DO 10 I = 1, 4
+         R(I) = REAL(I) * 1.5
+   10 CONTINUE
+      WRITE (6, 102) RR(1,2), RR(2,2)
+      IR = 1065353216
+      WRITE (6, 102) R(4)
+      WHOLE = 65536 * 3 + 7
+      WRITE (6, 103) HALF(1), HALF(2)
+      WORD = 'LEFTRIGH'
+      WRITE (6, 104) FIRST, LAST
+      LAST = 'SIDE'
+      WRITE (6, 104) WORD
+C
+      WRITE (6, 103) SQ
+      WRITE (6, 103) GRID
+      WRITE (6, 104) MONTHS
+      WRITE (6, 105) FLAG, DD
+  100 FORMAT (1X, A, I3, 1X, A, F8.2, 3I3)
+  101 FORMAT (1X, A, 1X, A, F8.2)
+  102 FORMAT (1X, 10F7.2)
+  103 FORMAT (1X, 10I6)
+  104 FORMAT (1X, 4(A, '|'))
+  105 FORMAT (1X, L2, F6.2)
+      END
+C
+      SUBROUTINE FILL
+C     THE SAME BLOCK SEEN AS A FLAT LIST OF POINTS
+      INTEGER N
+      REAL P(10)
+      COMMON /PTS/ N, P
+      INTEGER I
+      DO 10 I = 1, 10
+         P(I) = REAL(I) / 4.0
+   10 CONTINUE
+      N = 5
+      END
+C
+      SUBROUTINE SUMUP
+      INTEGER NPTS, I
+      REAL XY(2,5), T
+      CHARACTER*8 LBL
+      COMMON /PTS/ NPTS, XY /INFO/ LBL, T
+      T = 0.0
+      DO 10 I = 1, NPTS
+         T = T + XY(1,I) * XY(2,I)
+   10 CONTINUE
+      LBL = 'DOTPRD'
+      END
+C
+      BLOCK DATA INIT
+      INTEGER NPTS
+      REAL XY(2, 5), TOTAL
+      CHARACTER*8 LABEL
+      COMMON /PTS/ NPTS, XY
+      COMMON /INFO/ LABEL, TOTAL
+      DATA NPTS /3/, LABEL /'START'/, TOTAL /-1.0/
+      END

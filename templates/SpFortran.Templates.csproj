@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Packs the project template into one NuGet template package (tools\package-templates.ps1). -->
+  <PropertyGroup>
+    <PackageType>Template</PackageType>
+    <PackageId>SpFortran.Templates</PackageId>
+    <Version>0.1.0-rc.1</Version>
+    <Title>SP Fortran project templates</Title>
+    <Authors>SP Fortran</Authors>
+    <Description>Project templates for SP Fortran: Fortran 77 programs built for .NET.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageTags>Fortran;templates</PackageTags>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <IncludeContentInPack>true</IncludeContentInPack>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <ContentTargetFolders>content</ContentTargetFolders>
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+    <EnableDefaultItems>false</EnableDefaultItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="fortran-console\**\*" Exclude="fortran-console\**\bin\**;fortran-console\**\obj\**" />
+  </ItemGroup>
+</Project>

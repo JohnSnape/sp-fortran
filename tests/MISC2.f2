@@ -1,0 +1,14 @@
+c     misc2.f - the second source file of the misc test
+	subroutine setflg
+	logical flags(3)
+	common /flg/ flags, nflag
+	flags(1) = .true.
+	flags(2) = .false.
+	flags(3) = .not. flags(2)
+	nflag = 3
+	end
+c
+	double precision function twice(x)
+	double precision x
+	twice = 2 * x
+	end

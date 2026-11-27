@@ -1,0 +1,20 @@
+ READ  1    1   1.00000
+ READ  2    4   1.41421
+ READ  3    9   1.73205
+ READ  4   16   2.00000
+ READ  5   25   2.23607
+ SUM OF SQUARES    55
+ READ  5   25   2.23607
+ RECORDS     6
+ IOSTAT AT END    -1
+ NAME      1.50   2
+ TWO OF THREE     7
+ OPEN FAILED AS EXPECTED
+ BAD INTEGER CAUGHT
+ IOSTAT   115
+ [PI=  3.1416         ]
+ [ROW 1               ]
+ [ROW 2               ]
+ [ROW 3               ]
+ FROM ROW 2     2
+ PARSED150.00  -7

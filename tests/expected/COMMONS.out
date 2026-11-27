@@ -1,0 +1,12 @@
+ BLOCK DATA  3 START      -1.00  0  0  0
+ AFTER SUMUP DOTPRD     11.88
+     .25    .50    .75   1.00   1.25   1.50   1.75   2.00   2.25   2.50
+    4.50   6.00
+    1.00
+      7     3
+ LEFT|RIGH|
+ LEFTSIDE|
+      1     4     9    16    25     0     0     0     0     0
+      7     7     7     7     7     7     1     2     3
+ JAN|FEB|MAR|APR|
+  T  2.50

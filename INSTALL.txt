@@ -1,0 +1,56 @@
+SP Fortran 0.1.0 release candidate 1
+=====================================
+
+Fortran 77 for .NET: write .f files, build and run them with the .NET SDK, and debug them in
+Visual Studio 2022 or 2026, stepping through the Fortran source.
+
+This is a release candidate. Please try your own programs on it and report anything that
+doesn't compile, gives different output from your usual compiler, or crashes:
+    https://github.com/JohnSnape/sp-fortran/issues
+
+
+NEEDS
+
+  - Windows 10 or 11
+  - the .NET 9 SDK (https://dot.net). A newer SDK works too if the .NET 9 runtime is installed.
+  - optional: Visual Studio 2022 (17.x) or 2026 (18.x), for the editor colours and debugging.
+
+
+INSTALL
+
+  Unzip this folder anywhere, close Visual Studio, then in PowerShell:
+
+      powershell -ExecutionPolicy Bypass -File install.ps1
+
+  It puts the compiler package in %LOCALAPPDATA%\SP Fortran\feed, installs the project
+  template, and starts Visual Studio's extension installer for the editor (which asks before it
+  installs anything). Skip the editor with:  install.ps1 -NoEditor
+
+
+FIRST PROGRAM
+
+  From the command line:
+
+      dotnet new fortran -o Hello
+      cd Hello
+      dotnet run
+
+  In Visual Studio: File > New > Project > "Fortran 77 Console App". Press F5 to run; click in
+  the margin of a .f file to set a breakpoint.
+
+  Every .f, .for and .f77 file in the project folder is part of the program. .inc files are
+  INCLUDE files. Options for the project file, inside a <PropertyGroup>:
+
+      <FortranSave>true</FortranSave>            local variables keep their values between
+                                                 calls (as on VAX and many old compilers)
+      <FortranLongLines>true</FortranLongLines>  statements may run past column 72
+
+
+UNINSTALL
+
+      dotnet new uninstall SpFortran.Templates
+  then remove %LOCALAPPDATA%\SP Fortran, and "SP Fortran Editor" in Visual Studio's
+  Extensions > Manage Extensions.
+
+
+Licence: MIT (LICENSE). The run-time library is ported from libf2c; see THIRD-PARTY-NOTICES.md.
