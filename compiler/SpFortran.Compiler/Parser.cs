@@ -13,6 +13,7 @@ namespace SpFortran.Compiler
         public readonly List<Unit> Units = new();
         Unit u;
         Unit modOpen;   // the MODULE whose CONTAINS section we are in
+        Unit hostOpen;  // the program or procedure whose internal procedures we are reading
         RawStmt rs;
         Scan sc;
         List<Stmt> cur;
@@ -36,6 +37,11 @@ namespace SpFortran.Compiler
                 rs = stmts.Count > 0 ? stmts[^1] : rs;
                 throw Err("missing END statement at the end of " + u.Name);
             }
+            if (hostOpen != null)
+            {
+                rs = stmts.Count > 0 ? stmts[^1] : rs;
+                throw Err("missing END at the end of " + hostOpen.Name);
+            }
             if (modOpen != null)
             {
                 rs = stmts.Count > 0 ? stmts[^1] : rs;
@@ -50,6 +56,7 @@ namespace SpFortran.Compiler
         void StartUnit(string kind, string name)
         {
             u = new Unit { Kind = kind, Name = name, File = rs.File, Line = rs.Line };
+            if (hostOpen != null && (kind == "SUBROUTINE" || kind == "FUNCTION")) u.Host = hostOpen;
             if (modOpen != null && !u.IsModule) u.Uses.Add(new UseSpec { Module = modOpen.Name, File = rs.File, Line = rs.Line });
             Units.Add(u);
             cur = u.Body;
@@ -82,7 +89,7 @@ namespace SpFortran.Compiler
             if (sc.StartsWith("ENDMODULE") && IsName(sc.C.Substring(9)))
             {
                 if (u != null && u.IsModule) FinishModuleSpec();
-                else if (u != null) throw Err("missing END before END MODULE");
+                else if (u != null || hostOpen != null) throw Err("missing END before END MODULE");
                 else if (modOpen == null) throw Err("END MODULE without a MODULE");
                 modOpen = null;
                 return;
@@ -90,7 +97,21 @@ namespace SpFortran.Compiler
             if (sc.C == "CONTAINS")
             {
                 if (u != null && u.IsModule) { FinishModuleSpec(); return; }
-                throw Err(u == null && modOpen != null ? "CONTAINS twice in a MODULE" : "CONTAINS is only supported in a MODULE (internal procedures aren't)");
+                if (u == null) throw Err(hostOpen != null ? "CONTAINS twice in one program unit" : "CONTAINS twice in a MODULE");
+                if (u.Host != null) throw Err("an internal procedure can't contain another one");
+                if (stack.Count > 0) throw Err("CONTAINS inside a DO loop or IF block");
+                // the host ends here; its internal procedures follow, up to its own END
+                u.Body.Add(Mark(new EndStmt { Label = rs.Label }));
+                u.EndLine = rs.Line;
+                hostOpen = u;
+                u = null;
+                return;
+            }
+
+            if (u == null && hostOpen != null && IsEnd())
+            {
+                hostOpen = null;
+                return;
             }
 
             if (u == null)

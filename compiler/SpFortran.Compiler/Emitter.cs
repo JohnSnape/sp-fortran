@@ -71,6 +71,7 @@ namespace SpFortran.Compiler
             var mains = units.Where(x => x.Kind == "PROGRAM").ToList();
             if (mains.Count == 0) throw new CompileError(units.Count > 0 ? units[0].File : "", 1, "no main program");
             if (mains.Count > 1) throw new CompileError(mains[1].File, mains[1].Line, "more than one main program");
+            AssociateHosts();
             foreach (var x in units) EnsureResolved(x);
             foreach (var eu in entryUnits)
             {
@@ -159,6 +160,7 @@ namespace SpFortran.Compiler
             if (resolved.Contains(x)) return;
             if (!resolving.Add(x)) throw new CompileError(x.File, x.Line, "modules use each other in a circle at " + x.Name);
             var (sf, sl, su) = (curFile, curLine, u);
+            if (x.Host != null) { EnsureResolved(x.Host); ApplyHost(x); }
             ApplyUses(x);
             u = x; curFile = x.File; curLine = x.Line;
             Resolve(x);

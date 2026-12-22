@@ -217,6 +217,10 @@ namespace SpFortran.Compiler
         public string Res;
         /// <summary>A MODULE is kept as a BLOCKDATA-like unit: its variables are one COMMON block, its constants are PARAMETERs.</summary>
         public bool IsModule;
+        /// <summary>For an internal procedure (after CONTAINS): the unit that contains it.</summary>
+        public Unit Host;
+        /// <summary>Host variables the procedure uses, passed to it as extra arguments, and host constants it copies.</summary>
+        public List<string> HostVars = new(), HostParams = new();
         public string ModBlock;
         public List<UseSpec> Uses = new();
         public bool Recursive;
