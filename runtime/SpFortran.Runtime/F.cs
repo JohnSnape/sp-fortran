@@ -114,6 +114,16 @@ namespace SpFortran.Runtime
 
         public static void Wsfe(int unit, string fmt, int flags = 0) { Fio.Init(); Begin(flags, () => Fio.StartExternal(unit, fmt, false, false)); }
         public static void Rsfe(int unit, string fmt, int flags = 0) { Fio.Init(); Begin(flags, () => Fio.StartExternal(unit, fmt, true, false)); }
+        // NAMELIST (libf2c s_wsne / s_rsne)
+        public static void Wsnl(int unit, string group, int flags = 0) { Fio.Init(); Begin(flags, () => Fio.StartNamelist(unit, group, false)); }
+        public static void Rsnl(int unit, string group, int flags = 0) { Fio.Init(); Begin(flags, () => Fio.StartNamelist(unit, group, true)); }
+        public static void NmlVar(string name) => Fio.NmlGuard(() => Fio.NmlVar(name));
+        public static void NmlSep() => Fio.NmlGuard(Fio.NmlSep);
+        public static void NmlEnd() => Fio.NmlGuard(Fio.NmlEnd);
+        public static int NmlName(string[] names, int[] counts, int[][] dims) => Fio.NmlName(names, counts, dims);
+        public static bool NmlMore() => Fio.NmlMore();
+        public static int NmlK0 => Fio.nmlK0;
+
         public static void Wsle(int unit, int flags = 0) { Fio.Init(); Begin(flags, () => Fio.StartExternal(unit, null, false, true)); }
         public static void Rsle(int unit, int flags = 0) { Fio.Init(); Begin(flags, () => Fio.StartExternal(unit, null, true, true)); }
         public static void Wsfe(int unit, FStr fmt, int flags = 0) => Wsfe(unit, fmt.ToString(), flags);
@@ -456,6 +466,66 @@ namespace SpFortran.Runtime
             string a = n == 0 ? Environment.GetCommandLineArgs()[0] : n <= args.Length ? args[n - 1] : "";
             s.Assign(FStr.Lit(a));
         }
+        // ---- library routines (libU77 style) ----
+        public static void Getenv(FStr name, FStr value)
+        {
+            string v = Environment.GetEnvironmentVariable(name.ToString().TrimEnd()) ?? "";
+            value.Assign(FStr.Lit(v));
+        }
+        /// <summary>SYSTEM(command): runs it through the command interpreter and returns its exit status.</summary>
+        public static int Shell(FStr command)
+        {
+            Fio.FlushAll();
+            try
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c " + command.ToString().TrimEnd()) { UseShellExecute = false };
+                using var p = System.Diagnostics.Process.Start(psi);
+                p.WaitForExit();
+                return p.ExitCode;
+            }
+            catch (Exception) { return -1; }
+        }
+        public static void Flush() => Fio.FlushAll();
+        public static void Flush(int unit)
+        {
+            if (Fio.units.TryGetValue(unit, out var u) && u.Writing) { try { u.S.Flush(); } catch (IOException) { } }
+        }
+        public static void Abort()
+        {
+            ErrText("Fortran abort routine called\n");
+            throw new FortranStop(134);
+        }
+        /// <summary>TIME(): seconds since 1970-01-01 UTC.</summary>
+        public static int Time() => (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        // ---- bit functions ----
+        public static int Ishft(int i, int n) => n >= 32 || n <= -32 ? 0 : n >= 0 ? (int)((uint)i << n) : (int)((uint)i >> -n);
+        public static long Ishft(long i, int n) => n >= 64 || n <= -64 ? 0 : n >= 0 ? (long)((ulong)i << n) : (long)((ulong)i >> -n);
+        public static int Ishftc(int i, int n, int size = 32)
+        {
+            if (size <= 0 || size > 32) throw new ArgumentOutOfRangeException(nameof(size));
+            n %= size; if (n < 0) n += size;
+            uint mask = size == 32 ? uint.MaxValue : (1u << size) - 1, u = (uint)i, low = u & mask;
+            uint rot = n == 0 ? low : ((low << n) | (low >> (size - n))) & mask;
+            return (int)((u & ~mask) | rot);
+        }
+        public static long Ishftc(long i, int n, int size = 64)
+        {
+            if (size <= 0 || size > 64) throw new ArgumentOutOfRangeException(nameof(size));
+            n %= size; if (n < 0) n += size;
+            ulong mask = size == 64 ? ulong.MaxValue : (1UL << size) - 1, u = (ulong)i, low = u & mask;
+            ulong rot = n == 0 ? low : ((low << n) | (low >> (size - n))) & mask;
+            return (long)((u & ~mask) | rot);
+        }
+        public static int Ibits(int i, int pos, int len) => len <= 0 ? 0 : (int)(((uint)i >> pos) & (len >= 32 ? uint.MaxValue : (1u << len) - 1));
+        public static long Ibits(long i, int pos, int len) => len <= 0 ? 0 : (long)(((ulong)i >> pos) & (len >= 64 ? ulong.MaxValue : (1UL << len) - 1));
+        public static int Ibset(int i, int pos) => i | (int)(1u << pos);
+        public static long Ibset(long i, int pos) => i | (long)(1UL << pos);
+        public static int Ibclr(int i, int pos) => i & ~(int)(1u << pos);
+        public static long Ibclr(long i, int pos) => i & ~(long)(1UL << pos);
+        public static bool Btest(int i, int pos) => ((uint)i >> pos & 1u) != 0;
+        public static bool Btest(long i, int pos) => ((ulong)i >> pos & 1UL) != 0;
+
         public static int Iargc() => args.Length;
     }
 

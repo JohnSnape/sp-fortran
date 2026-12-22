@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+- NAMELIST: the `NAMELIST /group/ names` statement, and `READ` and `WRITE` with `(unit, group)` or `NML=group`. Output and input match libf2c; names are matched without regard to case.
+
+- Bit functions: `IAND`, `IOR`, `IEOR`, `NOT`, `ISHFT`, `ISHFTC`, `IBITS`, `IBSET`, `IBCLR` and `BTEST` (INTEGER and INTEGER*8).
+- Library routines: `CALL GETENV(name, value)`, `CALL SYSTEM(command)` and `SYSTEM(command)` as a function that returns the exit status, `CALL FLUSH` and `CALL FLUSH(unit)`, `CALL ABORT` (exit code 134), and `TIME()`, seconds since 1970.
+
 ## 0.1.0-rc.1 (2026-11-27)
 
 The first release candidate, for testing.

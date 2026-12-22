@@ -174,3 +174,17 @@ the rest are engineering calls made during the spikes and can be revisited.
 - **Checked before posting**: 13/13 regression tests, FCVS 190/192 identical with 0 diffs, a
   clean install from the zip (template, build, run, an error message), and the in-VS test (13/13)
   in both VS 2022 and VS 2026.
+
+## 2026-12-21: bit functions
+
+- **User's call:** add the missing bit functions. Added the MIL-STD-1753 set (`IAND`, `IOR`, `IEOR`, `NOT`, `ISHFT`, `ISHFTC`, `IBITS`, `IBSET`, `IBCLR`, `BTEST`) as intrinsics. The result has the type of the arguments (INTEGER*8 if either is), and INTEGER*1 and *2 are widened to INTEGER. `ISHFT` is a logical shift and gives 0 when the count is the word size or more. *(Claude's guess)* The f2c-only names `AND`, `OR`, `XOR`, `LSHIFT` and `RSHIFT` were left out, and no f2c comparison was made because f2c is not installed on this PC; results were checked by hand.
+- **User's call:** add `GETENV`, `SYSTEM`, `FLUSH`, `ABORT` and `TIME` too. *(Claude's guess)* They follow libU77 and f2c: `SYSTEM` runs the command through `cmd.exe /c` and returns its exit status, as a function or a CALL; `TIME()` is a function giving Unix seconds, not GNU's `CALL TIME(string)`; `ABORT` prints "Fortran abort routine called" and exits with 134, as an aborted Unix program does; `FLUSH` with no argument flushes every unit. Not compared with f2c.
+
+## 2026-12-21: NAMELIST
+
+- **User's call:** add NAMELIST. It follows libf2c's `xwsne.c` (output) and `rsne.c` (input), checked byte for byte against f2c: the new test `tests\NAMELIST.f` writes and reads three groups.
+- **Output** is `&GROUP `, one `NAME =` per variable with values written list-directed, `, ` between variables, and `/` at the end. CHARACTER values are quoted with `'` doubled, as `f__Aquote` does.
+- **Input** accepts `&GROUP` or `$GROUP`, ends at `/`, `$` or `&` (`$END` works), skips a line of junk before the group and other groups' text with libf2c's "Skipping namelist" message, takes repeat counts, null values, `NAME(i,j)=` element starts, and whole arrays. *(Claude's guess)* Names are matched without regard to case, where libf2c's are case-sensitive: Fortran is not. libf2c's own limits are kept where simpler: no array ranges (`A(1:3)=`, error 123), no substrings, no internal-file NAMELIST (a compile error).
+- **How it is generated:** the group's variables are read through the same `__F.R` calls as an ordinary READ, inside a `switch` on the name the runtime found, so no C# lambda has to capture a `ref` local (COMMON members are those). The next name is found by looking ahead for `letters =` or `letters (`; a letter-led value such as `T` is given back to the reader through a small push-back queue.
+- **Differences from f2c found in testing, kept:** f2c's error text says "lately reading direct"; ours says "sequential", which is true. `LL=T,F,T D=2.5D0` on one line leaves `D` at 0 in f2c and reads 2.5 here. Uninitialised CHARACTER variables show as NULs in f2c and as blanks here.
+- **Correction:** the two entries above say no f2c comparison was made because f2c was not installed. That was wrong: f2c and libf2c are in `D:\lp-build\f2c` and the test runner uses them. The bit functions were then compared with f2c in `tests\BITS.f` (INTEGER only: f2c cannot build INTEGER*8 with this libf2c, and has no `ISHFTC`) and agree. `GETENV`, `SYSTEM`, `FLUSH`, `ABORT` and `TIME` could not be compared: f2c treats `SYSTEM` as a subroutine, and this libf2c lacks the libU77 routines.

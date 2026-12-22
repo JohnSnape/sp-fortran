@@ -14,7 +14,7 @@ compile, output that differs from your usual compiler, or a crash.
 
 ## How well it works
 
-- All of ANSI Fortran 77 except NAMELIST, including formatted, unformatted and direct-access
+- All of ANSI Fortran 77, including NAMELIST, formatted, unformatted and direct-access
   files, INQUIRE, internal files, ENTRY, alternate returns, COMMON and EQUIVALENCE, ASSIGN and
   assigned GOTO, statement functions, and dummy procedures.
 - Common extensions: `DO WHILE`, `END DO`, `IMPLICIT NONE`, `INCLUDE`, `INTEGER*1/2/8`,
@@ -69,7 +69,7 @@ an undefined subroutine.
 
 ## Known limits
 
-- NAMELIST, `REAL*16`, free-form source, and Fortran 90 are not supported. Neither are VAX
+- `REAL*16`, free-form source, and Fortran 90 are not supported. NAMELIST works on external units, not on internal files, and a name in the input may be followed by a subscript but not by a range or a substring. Neither are VAX
   `STRUCTURE`/`RECORD` and Cray pointers.
 - Watch expressions in the debugger use C# syntax with 0-based indexes. To see the Fortran
   element `TABLE(3)`, type `TABLE[2]`.

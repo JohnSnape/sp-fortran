@@ -985,6 +985,18 @@ namespace SpFortran.Compiler
                 case "GETARG":
                     if (c.Args.Count != 2) throw Err("GETARG takes 2 arguments");
                     return "__F.Getarg(" + Conv(Expr(c.Args[0]), Ty.Int) + ", " + CharArg(c.Args[1]) + ");";
+                case "GETENV":
+                    if (c.Args.Count != 2) throw Err("GETENV takes 2 arguments");
+                    return "__F.Getenv(" + CharArg(c.Args[0]) + ", " + CharArg(c.Args[1]) + ");";
+                case "SYSTEM":
+                    if (c.Args.Count != 1) throw Err("SYSTEM takes 1 argument");
+                    return "__F.Shell(" + CharArg(c.Args[0]) + ");";
+                case "FLUSH":
+                    if (c.Args.Count > 1) throw Err("FLUSH takes at most 1 argument");
+                    return c.Args.Count == 0 ? "__F.Flush();" : "__F.Flush(" + Conv(Expr(c.Args[0]), Ty.Int) + ");";
+                case "ABORT":
+                    if (c.Args.Count != 0) throw Err("ABORT takes no arguments");
+                    return "__F.Abort();";
                 case "EXIT":
                     return c.Args.Count == 0 ? "__F.Stop();" : "throw new FortranStop(" + Conv(Expr(c.Args[0]), Ty.Int) + ");";
             }

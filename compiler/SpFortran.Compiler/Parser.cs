@@ -242,7 +242,19 @@ namespace SpFortran.Compiler
                 Data();
                 return true;
             }
-            if (sc.StartsWith("NAMELIST")) throw Err("NAMELIST isn't supported yet");
+            if (sc.StartsWith("NAMELIST") && sc.Peek(8) == '/' && sc.TopLevel('=', 0) < 0)
+            {
+                sc.P += 8;
+                while (sc.Peek() == '/')
+                {
+                    sc.P++;
+                    string nl = Ident();
+                    Expect("/");
+                    if (!u.Namelists.TryGetValue(nl, out var list)) u.Namelists[nl] = list = new List<string>();
+                    do { string v = Ident(); u.Get(v); list.Add(v); } while (AcceptOp(",") && sc.Peek() != '/');
+                }
+                return true;
+            }
             if (sc.StartsWith("ENTRY") && char.IsLetter(sc.Peek(5)) && sc.TopLevel('=', 0) < 0)
             {
                 if (u.Kind != "SUBROUTINE" && u.Kind != "FUNCTION") throw Err("ENTRY is only allowed in a SUBROUTINE or FUNCTION");
@@ -959,7 +971,7 @@ namespace SpFortran.Compiler
                 }
                 if (key == "UNIT") { io.Unit = v is Star ? null : v; haveUnit = true; }
                 else if (key == "FMT") FormatSpec(io, v);
-                else if (key == "NML") throw Err("NAMELIST I/O isn't supported yet");
+                else if (key == "NML") io.Fmt = v;
                 else io.Spec[key] = v;
             } while (AcceptOp(","));
             Expect(")");

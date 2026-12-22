@@ -1,0 +1,13 @@
+ &NL I=5, X=1.5E2
+  K(2)=20, 30
+  M(2,1)=5 A=1.,2.,2*9.5
+  T(2)='xyz', L=F
+  LL=T,F,T
+  D=2.5D0 Z=(3.,4.)
+ /
+a line of junk
+ &OTHER Q=1 /
+ &SMALL I=-3 S="a b" /
+ $SMALL
+   I = 9, S = 'don''t'
+ $END

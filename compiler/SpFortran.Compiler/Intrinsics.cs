@@ -143,10 +143,50 @@ namespace SpFortran.Compiler
                         return new X("__F." + f + "(" + Strip(a.C) + ", " + Strip(b.C) + ")", Ty.Log);
                     }
 
+                // ---- bit functions (MIL-STD-1753) ----
+                case "IAND": case "IOR": case "IEOR":
+                    {
+                        N(2);
+                        var a = A(0); var b = A(1);
+                        if (!a.T.IsInt || !b.T.IsInt) throw Err(name + " needs INTEGER arguments");
+                        var t = BitT(a.T, b.T);
+                        string op = name == "IAND" ? " & " : name == "IOR" ? " | " : " ^ ";
+                        return new X("(" + Paren(Conv(a, t)) + op + Paren(Conv(b, t)) + ")", t);
+                    }
+                case "NOT":
+                    {
+                        N(1); var a = A(0);
+                        if (!a.T.IsInt) throw Err("NOT needs an INTEGER argument");
+                        var t = BitT(a.T, a.T);
+                        return new X("(~" + Paren(Conv(a, t)) + ")", t);
+                    }
+                case "ISHFT": case "ISHFTC": case "IBITS": case "IBSET": case "IBCLR": case "BTEST":
+                    {
+                        bool three = name is "ISHFTC" or "IBITS";
+                        if (name == "ISHFTC" && args.Count == 2) { }
+                        else N(three ? 3 : 2);
+                        var a = A(0);
+                        if (!a.T.IsInt) throw Err(name + " needs an INTEGER first argument");
+                        var t = BitT(a.T, a.T);
+                        var rest = new List<string>();
+                        for (int i = 1; i < args.Count; i++)
+                        {
+                            var y = A(i);
+                            if (!y.T.IsInt) throw Err(name + " needs INTEGER arguments");
+                            rest.Add(Strip(Conv(y, Ty.Int)));
+                        }
+                        string f = name switch { "ISHFT" => "Ishft", "ISHFTC" => "Ishftc", "IBITS" => "Ibits", "IBSET" => "Ibset", "IBCLR" => "Ibclr", _ => "Btest" };
+                        return new X("__F." + f + "(" + Strip(Conv(a, t)) + ", " + string.Join(", ", rest) + ")", name == "BTEST" ? Ty.Log : t);
+                    }
+
                 // ---- extensions ----
+                case "TIME": { N(0); return new X("__F.Time()", Ty.Int); }
+                case "SYSTEM": { N(1); var x = A(0); if (!x.T.IsChar) throw Err("SYSTEM needs CHARACTER"); return new X("__F.Shell(" + Strip(x.C) + ")", Ty.Int); }
                 case "IARGC": { N(0); return new X("__F.Iargc()", Ty.Int); }
             }
             return null;
+
+            Ty BitT(Ty a, Ty b) => a.B == BT.Int8 || b.B == BT.Int8 ? a.B == BT.Int8 ? a : b : Ty.Int;
 
             void RealArg(X x) { if (!x.T.IsReal) throw Err(name + " needs a REAL argument"); }
 

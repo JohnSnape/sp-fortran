@@ -53,6 +53,8 @@ namespace SpFortran.Compiler
                 if (k != "ERR" && k != "END" && k != "IOSTAT" && k != "REC")
                     throw Err(k + "= isn't supported in READ/WRITE");
             if (!io.Read && io.Spec.ContainsKey("END")) throw Err("END= is only for READ");
+            if (io.Fmt is NameRef nmn && nmn.Args == null && u.Namelists.TryGetValue(nmn.Name, out var nmVars))
+                return NamelistIo(io, nmn.Name, nmVars);
             int flags = Flags(io.Spec);
             bool list = io.Fmt is Star;
             bool unf = io.Fmt == null;
@@ -97,6 +99,74 @@ namespace SpFortran.Compiler
                 }
             }
             foreach (var item in io.Items) IoItem(item, io.Read, sb);
+            sb.Append(StatusTail("__F.End()", io.Spec));
+            return sb.ToString();
+        }
+
+        /// <summary>READ / WRITE with a NAMELIST group (libf2c's s_rsne / s_wsne).</summary>
+        string NamelistIo(IoStmt io, string group, List<string> vars)
+        {
+            if (io.Items.Count > 0) throw Err("a NAMELIST READ/WRITE can't have a list of items");
+            if (io.Spec.ContainsKey("REC")) throw Err("NAMELIST I/O can't use REC=");
+            if (io.Read && io.Spec.ContainsKey("END") == false && false) { }
+            int flags = Flags(io.Spec);
+            string uc;
+            if (io.Unit == null) uc = io.Read ? "5" : "6";
+            else
+            {
+                var ux = Expr(io.Unit);
+                if (ux.T.IsChar) throw Err("NAMELIST I/O on an internal file isn't supported yet");
+                if (!ux.T.IsInt) throw Err("the unit must be an INTEGER");
+                uc = Strip(Conv(ux, Ty.Int));
+            }
+            string fl = flags == 0 ? "" : ", " + flags;
+            var sb = new StringBuilder();
+            string q = Fold.CsString(group);
+            var syms = new List<Sym>();
+            foreach (var n in vars)
+            {
+                var s = u.Get(n);
+                if (s.IsParam) throw Err(n + " is a PARAMETER and can't be in a NAMELIST");
+                s.Used = true;
+                syms.Add(s);
+            }
+            if (!io.Read)
+            {
+                sb.Append("__F.Wsnl(").Append(uc).Append(", ").Append(q).Append(fl).Append("); ");
+                for (int i = 0; i < vars.Count; i++)
+                {
+                    sb.Append("__F.NmlVar(").Append(Fold.CsString(vars[i])).Append("); ");
+                    IoItem(new NameRef { Name = vars[i] }, false, sb);
+                    if (i < vars.Count - 1) sb.Append("__F.NmlSep(); ");
+                }
+                sb.Append("__F.NmlEnd(); ");
+            }
+            else
+            {
+                sb.Append("__F.Rsnl(").Append(uc).Append(", ").Append(q).Append(fl).Append("); ");
+                string v = Temp("int", "__v"), k = Temp("int", "__k");
+                var names = string.Join(", ", vars.Select(Fold.CsString));
+                var counts = string.Join(", ", syms.Select(s => s.IsArray ? CountCode(s) : "1"));
+                var dims = string.Join(", ", syms.Select(s => s.IsArray
+                    ? "new[] { " + string.Join(", ", Enumerable.Range(0, s.Dims.Count).SelectMany(i => new[] { LoCode(s, i), ExtCode(s, i) })) + " }"
+                    : "null"));
+                sb.Append("while ((").Append(v).Append(" = __F.NmlName(new[] { ").Append(names).Append(" }, new[] { ").Append(counts)
+                  .Append(" }, new int[][] { ").Append(dims).Append(" })) >= 0) switch (").Append(v).Append(") { ");
+                for (int i = 0; i < vars.Count; i++)
+                {
+                    var s = syms[i];
+                    sb.Append("case ").Append(i).Append(": ");
+                    if (s.IsArray)
+                    {
+                        sb.Append("for (").Append(k).Append(" = __F.NmlK0; ").Append(k).Append(" < ").Append(CountCode(s)).Append("; ").Append(k).Append("++) { if (")
+                          .Append(k).Append(" > __F.NmlK0 && !__F.NmlMore()) break; ");
+                        sb.Append(s.T.IsChar ? "__F.R(" + vars[i] + "[" + k + "]); " : "__F.R(ref " + vars[i] + "[" + k + "]); ").Append("} ");
+                    }
+                    else IoItem(new NameRef { Name = vars[i] }, true, sb);
+                    sb.Append("break; ");
+                }
+                sb.Append("} ");
+            }
             sb.Append(StatusTail("__F.End()", io.Spec));
             return sb.ToString();
         }

@@ -492,12 +492,34 @@ namespace SpFortran.Runtime
             WrtL(n, LLOGW);
         }
 
+        internal static bool aquote;   // namelist output: quote CHARACTER values (libf2c f__Aquote)
+
         static void LwrtA(FStr s)
         {
-            int len = s.Len;
-            if (recpos + len >= Llen) LDoneWrec();
-            if (recpos == 0) PutN((byte)' ');
-            for (int i = 0; i < len; i++) PutN(s[i]);
+            int len = s.Len, pe = len, a = 0;
+            if (aquote)
+            {
+                a = 3;
+                if (len > 1 && s[len - 1] == ' ')
+                {
+                    while (--len > 1 && s[len - 1] == ' ') { }
+                    pe = len;
+                }
+                for (int i = 0; i < pe; i++) if (s[i] == '\'') a++;
+            }
+            if (recpos + len + a >= Llen) LDoneWrec();
+            if (a != 0 || recpos == 0) PutN((byte)' ');
+            if (a != 0)
+            {
+                PutN((byte)'\'');
+                for (int i = 0; i < pe; i++)
+                {
+                    if (s[i] == '\'') PutN((byte)'\'');
+                    PutN(s[i]);
+                }
+                PutN((byte)'\'');
+            }
+            else for (int i = 0; i < len; i++) PutN(s[i]);
         }
 
         /// <summary>l_g: list-directed REAL: blank, sign or blank, then %.9G with a decimal point.</summary>
@@ -605,6 +627,7 @@ namespace SpFortran.Runtime
                 if (icptr >= icend) return -1;
                 return icbuf[icptr++];
             }
+            if (pushq.Count > 0) return pushq.Dequeue();
             var u = curunit;
             if (u.Uend) return -1;
             int ch = u.Getc();
@@ -623,8 +646,16 @@ namespace SpFortran.Runtime
                 icptr--;
                 return;
             }
+            if (pushq.Count > 0)
+            {
+                var rest = pushq.ToArray(); pushq.Clear();
+                pushq.Enqueue(c);
+                foreach (var r in rest) pushq.Enqueue(r);
+                return;
+            }
             curunit.Ungetc(c);
         }
+        static readonly Queue<int> pushq = new();
 
         static int ERsle()
         {
@@ -968,6 +999,210 @@ namespace SpFortran.Runtime
                 }
             }
             if (lcount > 0) lcount--;
+        }
+
+        // ================= NAMELIST (rsne.c, xwsne.c) =================
+        static string nmlPending;
+        static bool nmlGot1;
+        internal static int nmlK0;
+
+        internal static void StartNamelist(int unit, string group, bool read)
+        {
+            StartExternal(unit, null, read, true);
+            nmlPending = null; nmlGot1 = false; pushq.Clear(); aquote = false;
+            if (!read)
+            {
+                PutN((byte)'&');
+                PutStr(group);
+                PutN((byte)' ');
+                aquote = true;
+                return;
+            }
+            for (; ; )
+            {
+                int ch;
+                for (; ; )
+                {
+                    ch = LGetc();
+                    if (ch < 0) throw new IoErr(-1, "namelist read start ");
+                    if (ch == '&' || ch == '$') break;
+                    if (ch <= ' ') continue;
+                    while ((ch = LGetc()) != '\n')
+                        if (ch < 0) throw new IoErr(-1, "namelist read start ");
+                }
+                string got = NmlGetName();
+                if (string.Equals(got, group, StringComparison.OrdinalIgnoreCase)) return;
+                Console.Error.WriteLine("Skipping namelist \"" + got + "\": seeking namelist \"" + group + "\".");
+                for (; ; )
+                {
+                    ch = LGetc();
+                    if (ch < 0) throw new IoErr(-1, "namelist read start ");
+                    if (ch == '/' || ch == '&' || ch == '$') { ERsle(); break; }
+                    if (ch == '"' || ch == '\'')
+                    {
+                        int quote = ch;
+                        for (; ; )
+                        {
+                            while ((ch = LGetc()) != quote) if (ch < 0) throw new IoErr(-1, "namelist read start ");
+                            if ((ch = LGetc()) == quote) continue;
+                            LUngetc(ch);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        static bool IsAlpha(int c) => c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z';
+        static bool IsAlnum(int c) => IsAlpha(c) || c >= '0' && c <= '9' || c == '_';
+
+        static string NmlGetName()
+        {
+            var sb = new StringBuilder();
+            int ch = LGetc();
+            if (!IsAlpha(ch)) throw new IoErr(ch < 0 ? -1 : 115, "namelist read", ch >= 0);
+            sb.Append((char)ch);
+            while (IsAlnum(ch = LGetc())) sb.Append((char)ch);
+            if (ch < 0) throw new IoErr(-1, "namelist read");
+            LUngetc(ch);
+            return sb.ToString();
+        }
+
+        internal static void NmlGuard(Action a)
+        {
+            if (status != 0) return;
+            try { a(); } catch (IoErr e) { Fail(e); }
+        }
+
+        internal static void NmlVar(string name)
+        {
+            DoNewRec();
+            PutN((byte)' ');
+            PutStr(name);
+            PutN((byte)' ');
+            PutN((byte)'=');
+        }
+
+        internal static void NmlSep()
+        {
+            if (recpos + 2 >= Llen) { DoNewRec(); PutN((byte)' '); }
+            PutN((byte)',');
+            PutN((byte)' ');
+        }
+
+        internal static void NmlEnd()
+        {
+            if (recpos + 1 >= Llen) { DoNewRec(); PutN((byte)' '); }
+            aquote = false;
+            PutN((byte)'/');
+        }
+
+        static int NextNonBlank()
+        {
+            int ch;
+            while ((ch = LGetc()) == ' ' || ch == '\t' || ch == '\n' || ch == '\r') { }
+            return ch;
+        }
+
+        /// <summary>Reads the next "name =" or "name(subscripts) =" of a namelist input; returns the
+        /// index of the variable, or -1 at the end of the group.</summary>
+        internal static int NmlName(string[] names, int[] counts, int[][] dims)
+        {
+            if (status != 0 || lquit) return -1;
+            try
+            {
+                string nm = nmlPending;
+                nmlPending = null;
+                if (nm == null)
+                {
+                    for (; ; )
+                    {
+                        int ch = LGetc();
+                        if (ch < 0)
+                        {
+                            if (nmlGot1) return -1;
+                            throw new IoErr(-1, "namelist read start ");
+                        }
+                        if (ch == '/' || ch == '$' || ch == '&') { lquit = true; return -1; }
+                        if (ch <= ' ' || ch == ',') continue;
+                        LUngetc(ch);
+                        nm = NmlGetName();
+                        break;
+                    }
+                }
+                int idx = Array.FindIndex(names, n => string.Equals(n, nm, StringComparison.OrdinalIgnoreCase));
+                if (idx < 0) throw new IoErr(119, "namelist read");
+                int c = NextNonBlank();
+                nmlK0 = 0;
+                if (c == '(')
+                {
+                    var d = dims[idx];
+                    var subs = new List<int>();
+                    for (; ; )
+                    {
+                        int ch = NextNonBlank(), sign = 1;
+                        if (ch == '-' || ch == '+') { sign = ch == '-' ? -1 : 1; ch = NextNonBlank(); }
+                        if (ch < '0' || ch > '9') throw new IoErr(115, "namelist read");
+                        int x = ch - '0';
+                        while ((ch = LGetc()) >= '0' && ch <= '9') x = 10 * x + ch - '0';
+                        while (ch == ' ' || ch == '\t' || ch == '\n') ch = LGetc();
+                        subs.Add(sign * x);
+                        if (ch == ',') continue;
+                        if (ch == ')') break;
+                        throw new IoErr(ch == ':' ? 123 : 115, "namelist read");
+                    }
+                    if (d == null) throw new IoErr(122, "namelist read");
+                    if (subs.Count != d.Length / 2) throw new IoErr(115, "namelist read");
+                    int stride = 1, k = 0;
+                    for (int i = 0; i < subs.Count; i++)
+                    {
+                        int off = subs[i] - d[2 * i];
+                        if (off < 0 || off >= d[2 * i + 1]) throw new IoErr(125, "namelist read");
+                        k += off * stride;
+                        stride *= d[2 * i + 1];
+                    }
+                    nmlK0 = k;
+                    c = NextNonBlank();
+                }
+                if (c != '=') throw new IoErr(115, "namelist read");
+                nmlGot1 = true;
+                lcount = 0;
+                lquit = false;
+                return idx;
+            }
+            catch (IoErr e) { Fail(e); return -1; }
+        }
+
+        /// <summary>Before each value after the first of a variable: false at the end of the
+        /// group or when the next thing is another variable's name.</summary>
+        internal static bool NmlMore()
+        {
+            if (status != 0 || lquit) return false;
+            if (lcount > 0) return true;
+            try
+            {
+                int ch = NextNonBlank();
+                if (ch < 0) { LUngetc(ch); return false; }
+                if (ch == '/' || ch == '$' || ch == '&') { lquit = true; return false; }
+                if (!IsAlpha(ch)) { LUngetc(ch); return true; }
+                var id = new StringBuilder();
+                id.Append((char)ch);
+                int c;
+                while (IsAlnum(c = LGetc())) id.Append((char)c);
+                var after = new List<int>();
+                while (c == ' ' || c == '\t' || c == '\n' || c == '\r') { after.Add(c); c = LGetc(); }
+                if (c == '=' || c == '(') { nmlPending = id.ToString(); LUngetc(c); return false; }
+                // a value that starts with a letter, such as T or F: give back what was read
+                var back = new List<int>();
+                foreach (char x in id.ToString()) back.Add(x);
+                back.AddRange(after);
+                if (c >= 0) back.Add(c);
+                var rest = pushq.ToArray(); pushq.Clear();
+                foreach (int x in back) pushq.Enqueue(x);
+                foreach (int x in rest) pushq.Enqueue(x);
+                return true;
+            }
+            catch (IoErr e) { Fail(e); return false; }
         }
 
         /// <summary>List-directed READ of a COMPLEX item.</summary>

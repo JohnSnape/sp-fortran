@@ -201,6 +201,7 @@ namespace SpFortran.Compiler
         public HashSet<int> AssignedLabels = new();
         public bool SaveAll;
         public List<string> Externals = new();
+        public Dictionary<string, List<string>> Namelists = new();
 
         public Unit()
         {
