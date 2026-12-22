@@ -105,6 +105,14 @@ namespace SpFortran.Compiler
 
         X ArrayIntrinsic(string name, List<Expr> args)
         {
+            if (name == "SIZE" && args.Count >= 1 && args[0] is NameRef sn && u.Syms.TryGetValue(sn.Name, out var ssym) && IsSectionRef(sn, ssym))
+            {
+                var si = Analyze(sn, ssym);
+                if (args.Count == 1) return new X(si.Count, Ty.Int);
+                var dc = Fold.Convert(FoldExpr(args[1]), Ty.Int);
+                if (dc == null || dc.I < 1 || dc.I > si.Ranges.Count) throw Err("SIZE of a section needs a constant dimension from 1 to " + si.Ranges.Count);
+                return new X(si.Ranges[(int)dc.I - 1].ext, Ty.Int);
+            }
             var s = ArraySym(name, args);
             switch (name)
             {

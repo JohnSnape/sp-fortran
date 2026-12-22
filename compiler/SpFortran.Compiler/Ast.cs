@@ -69,6 +69,12 @@ namespace SpFortran.Compiler
         public Dictionary<string, Const> Init = new();
     }
 
+    /// <summary>A subscript range lo:hi:step in A(2:4), A(:,1) or A(::2); any part may be missing.</summary>
+    public sealed class Range : Expr { public Expr Lo, Hi, Step; }
+
+    /// <summary>C# code standing for an expression (used when the compiler builds subscripts itself).</summary>
+    public sealed class RawExpr : Expr { public string Code; public bool Ref; }
+
     /// <summary>[a, b, c] or (/ a, b, c /).</summary>
     public sealed class ArrayCtor : Expr { public List<Expr> Items = new(); }
 

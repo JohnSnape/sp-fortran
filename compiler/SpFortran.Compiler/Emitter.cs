@@ -1093,7 +1093,8 @@ namespace SpFortran.Compiler
         {
             if (elemIdx == null)
             {
-                if (lhs is NameRef lr && lr.Args == null && !lr.HasSub && lr.Next == null && u.Syms.TryGetValue(lr.Name, out var ls) && ls.IsArray && !ls.IsParam && ls.StmtFunc == null)
+                if (lhs is NameRef lr && lr.Next == null && u.Syms.TryGetValue(lr.Name, out var ls) && ls.IsArray && !ls.IsParam && ls.StmtFunc == null
+                    && ((lr.Args == null && !lr.HasSub) || IsSectionRef(lr, ls)))
                     return ArrayAssign(lr, ls, rhs);
                 if (IsArrayExpr(rhs)) throw Err("can't assign an array to a single variable or element");
             }
@@ -1122,6 +1123,7 @@ namespace SpFortran.Compiler
 
         X Lvalue(Expr e)
         {
+            if (e is RawExpr) return Expr(e);
             if (e is not NameRef r) throw Err("can't assign to an expression");
             if (u.Syms.TryGetValue(r.Name, out var s))
             {
@@ -1256,6 +1258,18 @@ namespace SpFortran.Compiler
             {
                 if (a is NameRef aa && aa.Args == null && !aa.HasSub && u.Syms.TryGetValue(aa.Name, out var asy) && asy.Alloc && asy.T.B == ds.T.B) { asy.Used = true; return aa.Name; }
                 throw Err(what + " must be an ALLOCATABLE array of type " + ds.T);
+            }
+            if (ds.IsArray && a is NameRef sar && u.Syms.TryGetValue(sar.Name, out var sas) && IsSectionRef(sar, sas))
+            {
+                if (sas.T.IsChar != ds.T.IsChar || (!sas.T.IsChar && sas.T.B != ds.T.B)) throw Err(what + " should be a " + ds.T + " array, not " + sas.T);
+                return SectionActual(sar, sas, what);
+            }
+            if (ds.IsArray && !ds.T.IsChar && !(a is NameRef wn && wn.Args == null && !wn.HasSub) && IsArrayExpr(a))
+            {
+                // an array expression (A * 2, [1, 2, 3]): worked out into a temporary array
+                var (tmp, tn, tt) = ArrayOperand(what, a);
+                if (tt.B != ds.T.B) throw Err(what + " should be a " + ds.T + " array, not " + tt);
+                return tmp;
             }
             if (ds.IsArray)
             {

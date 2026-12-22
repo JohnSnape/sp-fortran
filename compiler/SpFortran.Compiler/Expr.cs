@@ -109,6 +109,8 @@ namespace SpFortran.Compiler
                 case NameRef r: return Name(r);
                 case Star: throw Err("unexpected *");
                 case ArrayCtor ac: return Constructor(ac);
+                case RawExpr rx: return new X(rx.Code, rx.T, rx.Ref);
+                case Range: throw Err("a range (:) can only be a subscript of an array");
                 case ImpliedDo: throw Err("an implied DO can only be in an I/O list or DATA (an array constructor doesn't take one yet)");
             }
             throw Err("unknown expression");
@@ -234,6 +236,7 @@ namespace SpFortran.Compiler
             if (s != null && s.IsArray)
             {
                 s.Used = true;
+                if (IsSectionRef(r, s)) return SectionElem(r, s);
                 if (r.Args == null)
                 {
                     if (r.HasSub) throw Err("substring of a whole array");

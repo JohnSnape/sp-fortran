@@ -253,17 +253,9 @@ namespace SpFortran.Compiler
                 else sb.Append("__F.W(").Append(r.Name).Append('[').Append(k).Append("]); ");
                 return;
             }
-            if (read)
-            {
-                var x = Lvalue(item);
-                if (x.ArrView) { IoCompArray(x, true, sb); return; }
-                if (x.T.IsDeriv) { IoDeriv(x.C, x.T, true, sb); return; }
-                sb.Append(x.T.IsChar ? "__F.R(" + Strip(x.C) + "); " : "__F.R(ref " + x.C + "); ");
-                return;
-            }
             if (elemIdx == null && IsArrayExpr(item))
             {
-                var arefs = new List<Sym>();
+                var arefs = new List<AShape>();
                 ArrayRefs(item, arefs);
                 string an = Shape(arefs, out string achk);
                 string ak = Temp("int", "__k");
@@ -272,6 +264,14 @@ namespace SpFortran.Compiler
                 try { IoItem(item, read, sb); }
                 finally { elemIdx = null; }
                 sb.Append("} ");
+                return;
+            }
+            if (read)
+            {
+                var x = Lvalue(item);
+                if (x.ArrView) { IoCompArray(x, true, sb); return; }
+                if (x.T.IsDeriv) { IoDeriv(x.C, x.T, true, sb); return; }
+                sb.Append(x.T.IsChar ? "__F.R(" + Strip(x.C) + "); " : "__F.R(ref " + x.C + "); ");
                 return;
             }
             var w = Expr(item);

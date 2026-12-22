@@ -21,15 +21,25 @@ namespace SpFortran.Compiler
             "SIZE", "LBOUND", "UBOUND", "ALLOCATED",
         };
 
-        /// <summary>The whole arrays an expression is made of (not counting those inside SUM and the like).</summary>
-        void ArrayRefs(Expr e, List<Sym> refs)
+        /// <summary>An array in an expression: a whole array, a section of one, or an array constructor.</summary>
+        sealed class AShape
+        {
+            public Sym S;          // null for a constructor
+            public bool Sect;
+            public string Name;
+            public string Count;   // number of elements, as C# code
+            public int C = -1;     // ... and as a number, when known
+        }
+
+        /// <summary>The arrays an expression is made of (not counting those inside SUM and the like).</summary>
+        void ArrayRefs(Expr e, List<AShape> refs)
         {
             switch (e)
             {
                 case Binary b: ArrayRefs(b.A, refs); ArrayRefs(b.B, refs); break;
                 case Unary un: ArrayRefs(un.X, refs); break;
                 case ArrayCtor ac:
-                    refs.Add(new Sym { Name = "an array constructor", T = Ty.Int, Dims = new List<Dim> { new Dim { Lo = new Const { T = Ty.Int, I = 1 }, Hi = new Const { T = Ty.Int, I = ac.Items.Count } } } });
+                    refs.Add(new AShape { Name = "an array constructor", Count = ac.Items.Count.ToString(CultureInfo.InvariantCulture), C = ac.Items.Count });
                     break;
                 case NameRef r:
                     {
@@ -37,7 +47,14 @@ namespace SpFortran.Compiler
                         u.Syms.TryGetValue(r.Name, out var s);
                         if (s != null && s.IsArray)
                         {
-                            if (r.Args == null && !r.HasSub && !s.IsParam) refs.Add(s);
+                            if (s.IsParam) return;
+                            if (IsSectionRef(r, s))
+                            {
+                                var si = Analyze(r, s);
+                                refs.Add(new AShape { S = s, Sect = true, Name = s.Name + " section", Count = si.Count, C = si.C });
+                            }
+                            else if (r.Args == null && !r.HasSub)
+                                refs.Add(new AShape { S = s, Name = s.Name, Count = CountCode(s), C = Count(s) });
                             return;
                         }
                         if (r.Args == null) return;
@@ -52,29 +69,120 @@ namespace SpFortran.Compiler
 
         bool IsArrayExpr(Expr e)
         {
-            var refs = new List<Sym>();
+            var refs = new List<AShape>();
             ArrayRefs(e, refs);
             return refs.Count > 0;
         }
 
         /// <summary>The size of the arrays in an expression, as C# code, after checking they all have the same size.
-        /// Returns the code of the size, and what must run first to check it when it is only known at run time.</summary>
-        string Shape(List<Sym> refs, out string check)
+        /// check is what must run first to check it when it is only known at run time.</summary>
+        string Shape(List<AShape> refs, out string check)
         {
             var first = refs[0];
             check = "";
-            int c0 = Count(first);
-            foreach (var r in refs.Skip(1))
+            for (int i = 1; i < refs.Count; i++)
             {
-                int c = Count(r);
-                if (c0 >= 0 && c >= 0)
+                var r = refs[i];
+                if (first.C >= 0 && r.C >= 0)
                 {
-                    if (c != c0) throw Err("the arrays " + first.Name + " and " + r.Name + " have different sizes (" + c0 + " and " + c + ")");
+                    if (r.C != first.C) throw Err(first.Name + " and " + r.Name + " have different sizes (" + first.C + " and " + r.C + ")");
                 }
-                else if (r != first) check += "FOps.Conform(" + CountCode(first) + ", " + CountCode(r) + "); ";
+                else check += "FOps.Conform(" + first.Count + ", " + r.Count + "); ";
             }
-            return CountCode(first);
+            return first.Count;
         }
+
+        // ---------------- sections ----------------
+
+        static bool IsSectionRef(NameRef r, Sym s) =>
+            s != null && s.IsArray && r.Next == null && ((r.Args == null && r.HasSub) || (r.Args != null && r.Args.Any(a => a is Range)));
+
+        sealed class SectInfo
+        {
+            public List<Expr> Args;
+            public List<(int dim, string lo, string step, string ext)> Ranges = new();
+            public string Count; public int C;
+        }
+
+        string UpperCode(Sym s, int i) => "(" + LoCode(s, i) + " + " + ExtOf(s, i) + " - 1)";
+
+        SectInfo Analyze(NameRef r, Sym s)
+        {
+            var args = r.Args ?? new List<Expr> { new Range { Lo = r.Lo, Hi = r.Hi } };
+            if (args.Count != s.Dims.Count) throw Err(s.Name + " has " + s.Dims.Count + " dimension" + (s.Dims.Count == 1 ? "" : "s") + ", not " + args.Count);
+            var si = new SectInfo { Args = args };
+            var save = elemIdx;
+            elemIdx = null;
+            try
+            {
+                for (int i = 0; i < args.Count; i++)
+                {
+                    if (args[i] is not Range g) continue;
+                    string lo = g.Lo == null ? LoCode(s, i) : Strip(Conv(Expr(g.Lo), Ty.Int));
+                    string hi = g.Hi == null ? UpperCode(s, i) : Strip(Conv(Expr(g.Hi), Ty.Int));
+                    string st = g.Step == null ? "1" : Strip(Conv(Expr(g.Step), Ty.Int));
+                    string ext;
+                    if (int.TryParse(lo, out int l) && int.TryParse(hi, out int h) && int.TryParse(st, out int d))
+                    {
+                        if (d == 0) throw Err("the step of a section can't be 0");
+                        ext = Math.Max(0, (h - l + d) / d).ToString(CultureInfo.InvariantCulture);
+                    }
+                    else ext = "Math.Max(0, (" + Paren(hi) + " - " + Paren(lo) + " + " + Paren(st) + ") / " + Paren(st) + ")";
+                    si.Ranges.Add((i, lo, st, ext));
+                }
+            }
+            finally { elemIdx = save; }
+            si.C = 1;
+            foreach (var rg in si.Ranges)
+                if (si.C >= 0 && int.TryParse(rg.ext, out int n)) si.C *= n; else si.C = -1;
+            si.Count = si.C >= 0 ? si.C.ToString(CultureInfo.InvariantCulture) : string.Join(" * ", si.Ranges.Select(q => Paren(q.ext)));
+            return si;
+        }
+
+        /// <summary>Element number elemIdx of a section: the subscripts of the underlying array are worked out from it.</summary>
+        string SectionIndex(NameRef r, Sym s)
+        {
+            var si = Analyze(r, s);
+            var subs = new List<Expr>(si.Args);
+            string k = elemIdx;
+            for (int j = 0; j < si.Ranges.Count; j++)
+            {
+                var (dim, lo, st, ext) = si.Ranges[j];
+                string div = j == 0 ? null : string.Join(" * ", si.Ranges.Take(j).Select(q => Paren(q.ext)));
+                string pos = j == 0 ? (si.Ranges.Count == 1 ? k : k + " % " + Paren(ext))
+                           : j == si.Ranges.Count - 1 ? k + " / " + Paren(div)
+                           : k + " / " + Paren(div) + " % " + Paren(ext);
+                string code = "(" + Paren(lo) + " + " + pos + " * " + Paren(st) + ")";
+                subs[dim] = new RawExpr { Code = code, T = Ty.Int };
+            }
+            return Index(s, subs);
+        }
+
+        /// <summary>A(2:4), A(:,1) ... as one element of the section: only where a whole array may be used.</summary>
+        X SectionElem(NameRef r, Sym s)
+        {
+            if (elemIdx == null) throw Err("the section of " + s.Name + " can only be used where a whole array is: in an array assignment, in PRINT, or in SUM and the like");
+            s.Used = true;
+            string idx = SectionIndex(r, s);
+            if (s.T.IsDeriv) return new X(r.Name + ".Sub((" + idx + ") * " + TypeSize(s.T.TypeName) + ")", s.T);
+            return new X(r.Name + "[" + idx + "]", s.T, !s.T.IsChar);
+        }
+
+        /// <summary>A section passed to an array argument: only a run of elements next to each other can be (the first dimension of the array).</summary>
+        string SectionActual(NameRef r, Sym s, string what)
+        {
+            var si = Analyze(r, s);
+            if (si.Ranges.Count != 1 || si.Ranges[0].dim != 0 || si.Ranges[0].step != "1")
+                throw Err(what + ": only a section of consecutive elements can be passed (A(2:5) or A(:,J)); copy the others into an array first");
+            var subs = new List<Expr>(si.Args);
+            subs[0] = new RawExpr { Code = si.Ranges[0].lo, T = Ty.Int };
+            s.Used = true;
+            string idx = Index(s, subs);
+            if (PlainArray(s)) return "new FArr<" + Cs(s.T) + ">(" + r.Name + ", " + idx + ")";
+            return r.Name + ".At(" + idx + ")";
+        }
+
+        // ---------------- assignment ----------------
 
         X Constructor(ArrayCtor ac)
         {
@@ -104,18 +212,49 @@ namespace SpFortran.Compiler
             return new X(tmp + "[" + elemIdx + "]", t);
         }
 
-        /// <summary>A = expression, where A is a whole array: a loop over the elements.</summary>
+        /// <summary>A = expression, where A is a whole array or a section: a loop over the elements.</summary>
         string ArrayAssign(NameRef lhs, Sym ls, Expr rhs)
         {
-            var refs = new List<Sym> { ls };
+            var refs = new List<AShape>();
+            ArrayRefs(lhs, refs);
+            int lhsCount = refs.Count;
             ArrayRefs(rhs, refs);
             string n = Shape(refs, out string check);
             ls.Used = true;
             string k = Temp("int", "__k");
+            // A(2:5) = A(1:4): the right side is worked out in full before anything is stored
+            bool alias = refs.Skip(lhsCount).Any(q => q.S == ls && (q.Sect || refs[0].Sect));
             string body;
             var save = elemIdx;
-            elemIdx = k;
-            try { body = Assign(lhs, rhs); }
+            try
+            {
+                if (alias)
+                {
+                    string tmp, elem, make;
+                    if (ls.T.IsDeriv)
+                    {
+                        int sz = TypeSize(ls.T.TypeName);
+                        tmp = Temp("FRec", "__a"); make = tmp + " = FRec.New(" + n + " * " + sz + "); ";
+                        elem = tmp + ".Sub(" + k + " * " + sz + ")";
+                    }
+                    else if (ls.T.IsChar)
+                    {
+                        tmp = Temp("FChars", "__a"); make = tmp + " = FChars.New(" + n + ", " + ls.T.Len + "); ";
+                        elem = tmp + "[" + k + "]";
+                    }
+                    else
+                    {
+                        tmp = Temp(Cs(ls.T) + "[]", "__a"); make = tmp + " = new " + Cs(ls.T) + "[" + n + "]; ";
+                        elem = tmp + "[" + k + "]";
+                    }
+                    elemIdx = k;
+                    string first = make + "for (" + k + " = 0; " + k + " < " + n + "; " + k + "++) { " + Assign(new RawExpr { Code = elem, T = ls.T, Ref = !ls.T.IsChar && !ls.T.IsDeriv }, rhs) + " } ";
+                    body = Assign(lhs, new RawExpr { Code = elem, T = ls.T });
+                    return check + first + "for (" + k + " = 0; " + k + " < " + n + "; " + k + "++) { " + body + " }";
+                }
+                elemIdx = k;
+                body = Assign(lhs, rhs);
+            }
             finally { elemIdx = save; }
             return check + "for (" + k + " = 0; " + k + " < " + n + "; " + k + "++) { " + body + " }";
         }
@@ -130,7 +269,7 @@ namespace SpFortran.Compiler
                 s.Used = true;
                 return (r.Name, CountCode(s), s.T);
             }
-            var refs = new List<Sym>();
+            var refs = new List<AShape>();
             ArrayRefs(e, refs);
             if (refs.Count == 0) throw Err(fn + " needs an array");
             string n = Shape(refs, out string check);

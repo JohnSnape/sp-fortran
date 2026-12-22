@@ -137,6 +137,7 @@ namespace SpFortran.Compiler
         X DerivBase(NameRef r, Sym s)
         {
             s.Used = true;
+            if (IsSectionRef(r, s)) return SectionElem(r, s);
             if (s.IsArray)
             {
                 if (r.Args == null) return elemIdx != null ? new X(r.Name + ".Sub(" + elemIdx + " * " + TypeSize(s.T.TypeName) + ")", s.T) : new X(r.Name, s.T);

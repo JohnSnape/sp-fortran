@@ -1666,31 +1666,41 @@ namespace SpFortran.Compiler
             return true;
         }
 
+        /// <summary>After "lo:" (lo may be missing): hi, and an optional ":step".</summary>
+        Range RangeRest(Expr lo)
+        {
+            var g = new Range { Lo = lo };
+            if (sc.Peek() != ')' && sc.Peek() != ',' && sc.Peek() != ':') g.Hi = ParseExpr();
+            if (sc.Peek() == ':') { sc.P++; g.Step = ParseExpr(); }
+            return g;
+        }
+
         Expr NameTail0(string name)
         {
             var r = new NameRef { Name = name };
             if (sc.Peek() != '(') return r;
             sc.P++;
             var args = new List<Expr>();
-            bool colon = false;
-            Expr lo = null, hi = null;
             if (sc.Peek() == ')') { sc.P++; r.Args = args; return r; }
-            // first item may be a substring range
-            if (sc.Peek() == ':') { sc.P++; colon = true; if (sc.Peek() != ')') hi = ParseExpr(); }
-            else
+            // items are expressions or ranges lo:hi:step
+            for (; ; )
             {
-                var a = Argument();
-                if (sc.Peek() == ':' ) { sc.P++; colon = true; lo = a; if (sc.Peek() != ')') hi = ParseExpr(); }
-                else args.Add(a);
+                if (sc.Peek() == ':') { sc.P++; args.Add(RangeRest(null)); }
+                else
+                {
+                    var a = Argument();
+                    if (sc.Peek() == ':') { sc.P++; args.Add(RangeRest(a)); }
+                    else args.Add(a);
+                }
+                if (!AcceptOp(",")) break;
             }
-            if (colon)
+            Expect(")");
+            if (args.Count == 1 && args[0] is Range sr && sr.Step == null)
             {
-                Expect(")");
-                r.HasSub = true; r.Lo = lo; r.Hi = hi;
+                // A(lo:hi) is a substring of a CHARACTER variable, or a section of an array (the emitter knows which)
+                r.HasSub = true; r.Lo = sr.Lo; r.Hi = sr.Hi;
                 return r;
             }
-            while (AcceptOp(",")) args.Add(Argument());
-            Expect(")");
             r.Args = args;
             if (sc.Peek() == '(')
             {
