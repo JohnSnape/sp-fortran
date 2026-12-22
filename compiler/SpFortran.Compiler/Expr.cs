@@ -108,7 +108,8 @@ namespace SpFortran.Compiler
                 case Binary bi: return BinaryExpr(bi);
                 case NameRef r: return Name(r);
                 case Star: throw Err("unexpected *");
-                case ImpliedDo: throw Err("an implied DO can only be in an I/O list or DATA");
+                case ArrayCtor ac: return Constructor(ac);
+                case ImpliedDo: throw Err("an implied DO can only be in an I/O list or DATA (an array constructor doesn't take one yet)");
             }
             throw Err("unknown expression");
         }
@@ -236,6 +237,7 @@ namespace SpFortran.Compiler
                 if (r.Args == null)
                 {
                     if (r.HasSub) throw Err("substring of a whole array");
+                    if (elemIdx != null) return new X(r.Name + "[" + elemIdx + "]", s.T, !s.T.IsChar);
                     return new X(r.Name, s.T) { Ref = false };
                 }
                 var el = new X(r.Name + "[" + Index(s, r.Args) + "]", s.T, !s.T.IsChar);

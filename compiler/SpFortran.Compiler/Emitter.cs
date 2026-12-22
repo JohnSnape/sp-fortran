@@ -885,8 +885,10 @@ namespace SpFortran.Compiler
                         {
                             var (cond, body, file, line) = ib.Arms[i];
                             curLine = line;
+                            preBuf.Clear();
                             var c = Cond(cond);
-                            if (i == 0) Line(line, lab + "if (" + c + ")", file);
+                            if (preBuf.Length > 0 && i > 0) throw Err("an array expression in ELSE IF isn't supported; work it out into a variable first");
+                            if (i == 0) Line(line, lab + preBuf + "if (" + c + ")", file);
                             else Line(line, "else if (" + c + ")", file);
                             Block(body);
                         }
@@ -897,16 +899,24 @@ namespace SpFortran.Compiler
                         }
                         return;
                     }
-                case DoLoop d: DoLoopStmt(d, lab); return;
+                case DoLoop d: preBuf.Clear(); DoLoopStmt(d, lab); if (preBuf.Length > 0) throw Err("an array expression in a DO's bounds isn't supported; work it out into a variable first"); return;
                 case DoWhile w:
                     {
-                        Line(w.Line, lab + "while (" + Cond(w.Cond) + ")");
+                        preBuf.Clear();
+                        string wc = Cond(w.Cond);
+                        if (preBuf.Length > 0) throw Err("an array expression in DO WHILE isn't supported; work it out into a variable first");
+                        Line(w.Line, lab + "while (" + wc + ")");
                         LoopBlock(w.Name, w.Body);
                         return;
                     }
                 default:
-                    Line(s.Line, lab + Simple(s));
-                    return;
+                    {
+                        preBuf.Clear();
+                        string code = Simple(s);
+                        Line(s.Line, lab + preBuf + code);
+                        preBuf.Clear();
+                        return;
+                    }
             }
         }
 
@@ -1043,7 +1053,12 @@ namespace SpFortran.Compiler
                     {
                         string c = Cond(li.Cond);
                         curLine = li.Line;
-                        return "if (" + c + ") { " + Simple(li.Then) + " }";
+                        string outer = preBuf.ToString();
+                        preBuf.Clear();
+                        string inner = Simple(li.Then);
+                        string innerPre = preBuf.ToString();
+                        preBuf.Clear(); preBuf.Append(outer);
+                        return "if (" + c + ") { " + innerPre + inner + " }";
                     }
                 case CallStmt c: return CallStmt(c);
                 case ReturnStmt r:
@@ -1076,11 +1091,17 @@ namespace SpFortran.Compiler
 
         string Assign(Expr lhs, Expr rhs)
         {
+            if (elemIdx == null)
+            {
+                if (lhs is NameRef lr && lr.Args == null && !lr.HasSub && lr.Next == null && u.Syms.TryGetValue(lr.Name, out var ls) && ls.IsArray && !ls.IsParam && ls.StmtFunc == null)
+                    return ArrayAssign(lr, ls, rhs);
+                if (IsArrayExpr(rhs)) throw Err("can't assign an array to a single variable or element");
+            }
             var l = Lvalue(lhs);
             var r = Expr(rhs);
             if (l.T.IsDeriv)
             {
-                if (IsWholeDerivArray(lhs) || IsWholeDerivArray(rhs)) throw Err("assigning a whole array of derived type isn't supported; assign the elements");
+                if (elemIdx == null && (IsWholeDerivArray(lhs) || IsWholeDerivArray(rhs))) throw Err("can't assign a whole array of derived type to a single element");
                 return CopyRec(l, r);
             }
             if (r.T.IsDeriv) throw Err("can't assign " + r.T + " to " + l.T);

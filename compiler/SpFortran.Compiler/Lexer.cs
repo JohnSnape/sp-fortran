@@ -124,8 +124,8 @@ namespace SpFortran.Compiler
             {
                 char c = C[i];
                 if (c == '\u0001') { i++; continue; }
-                if (c == '(') depth++;
-                else if (c == ')') depth--;
+                if (c == '(' || c == '[') depth++;
+                else if (c == ')' || c == ']') depth--;
                 else if (depth == 0 && c == ch)
                 {
                     if (ch == '=' && (i + 1 < C.Length && C[i + 1] == '=' || i > 0 && (C[i - 1] == '=' || C[i - 1] == '<' || C[i - 1] == '>' || C[i - 1] == '/'))) continue;

@@ -1547,7 +1547,7 @@ namespace SpFortran.Compiler
             for (; ; )
             {
                 if (sc.Peek() == '*' && sc.Peek(1) != '*') { sc.P++; a = new Binary { Op = "*", A = a, B = Pow() }; }
-                else if (sc.Peek() == '/' && sc.Peek(1) != '/' && sc.Peek(1) != '=') { sc.P++; a = new Binary { Op = "/", A = a, B = Pow() }; }
+                else if (sc.Peek() == '/' && sc.Peek(1) != '/' && sc.Peek(1) != '=' && sc.Peek(1) != ')') { sc.P++; a = new Binary { Op = "/", A = a, B = Pow() }; }
                 else return a;
             }
         }
@@ -1572,11 +1572,25 @@ namespace SpFortran.Compiler
             // unary minus inside a term (a*-b), accepted like most compilers
             if (sc.Peek() == '-') { sc.P++; return new Unary { Op = "-", X = Pow() }; }
             if (sc.Peek() == '+') { sc.P++; return Pow(); }
+            if (sc.Peek() == '[' || (sc.Peek() == '(' && sc.Peek(1) == '/' && sc.Peek(2) != ')'))
+            {
+                bool sq = sc.Peek() == '[';
+                sc.P += sq ? 1 : 2;
+                var ac = new ArrayCtor();
+                do
+                {
+                    var it = ParseExpr();
+                    ac.Items.Add(it);
+                } while (AcceptOp(","));
+                if (sq) Expect("]"); else { Expect("/"); Expect(")"); }
+                return ac;
+            }
             if (sc.Peek() == '(')
             {
                 sc.P++;
                 var e = ParseExpr();
                 if (AcceptOp(","))
+
                 {
                     var im = ParseExpr();
                     Expect(")");

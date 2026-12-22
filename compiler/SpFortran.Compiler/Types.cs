@@ -139,7 +139,7 @@ namespace SpFortran.Compiler
             s.Used = true;
             if (s.IsArray)
             {
-                if (r.Args == null) return new X(r.Name, s.T);
+                if (r.Args == null) return elemIdx != null ? new X(r.Name + ".Sub(" + elemIdx + " * " + TypeSize(s.T.TypeName) + ")", s.T) : new X(r.Name, s.T);
                 return new X(r.Name + ".Sub((" + Index(s, r.Args) + ") * " + TypeSize(s.T.TypeName) + ")", s.T);
             }
             if (r.Args != null) throw Err(r.Name + " isn't an array");

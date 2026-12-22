@@ -69,6 +69,9 @@ namespace SpFortran.Compiler
         public Dictionary<string, Const> Init = new();
     }
 
+    /// <summary>[a, b, c] or (/ a, b, c /).</summary>
+    public sealed class ArrayCtor : Expr { public List<Expr> Items = new(); }
+
     public sealed class Unary : Expr
     {
         public string Op;   // "-", "+", "NOT"

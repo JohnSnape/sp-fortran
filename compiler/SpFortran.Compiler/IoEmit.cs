@@ -261,6 +261,19 @@ namespace SpFortran.Compiler
                 sb.Append(x.T.IsChar ? "__F.R(" + Strip(x.C) + "); " : "__F.R(ref " + x.C + "); ");
                 return;
             }
+            if (elemIdx == null && IsArrayExpr(item))
+            {
+                var arefs = new List<Sym>();
+                ArrayRefs(item, arefs);
+                string an = Shape(arefs, out string achk);
+                string ak = Temp("int", "__k");
+                sb.Append(achk).Append("for (").Append(ak).Append(" = 0; ").Append(ak).Append(" < ").Append(an).Append("; ").Append(ak).Append("++) { ");
+                elemIdx = ak;
+                try { IoItem(item, read, sb); }
+                finally { elemIdx = null; }
+                sb.Append("} ");
+                return;
+            }
             var w = Expr(item);
             if (w.ArrView) { IoCompArray(w, false, sb); return; }
             if (w.T.IsDeriv) { IoDeriv(w.C, w.T, false, sb); return; }
