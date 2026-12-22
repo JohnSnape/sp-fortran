@@ -5,8 +5,9 @@
 
     <Project Sdk="SpFortran.Sdk/0.1.0-rc.1" />
 
-  Every *.f, *.for and *.f77 file in the project folder is compiled, together, as one program
-  (a main program plus its subroutines and functions). *.inc files are INCLUDE files.
+  Every *.f, *.for and *.f77 file (fixed form) and every *.f90, *.f95, *.f03 and *.f08 file (free form)
+  in the project folder is compiled, together, as one program (a main program plus its subroutines
+  and functions). *.inc files are INCLUDE files, read in the form of the file that includes them.
   Options (set in a PropertyGroup):
     <FortranSave>true</FortranSave>            local variables keep their values between calls
     <FortranLongLines>true</FortranLongLines>  statements may run past column 72

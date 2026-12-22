@@ -796,10 +796,11 @@ namespace SpFortran.Compiler
             if (line >= 1 && line <= lines.Length)
             {
                 string t = lines[line - 1];
-                int start = 6;
+                bool free = Source.FreeFiles.Contains(file);
+                int start = free ? 0 : 6;
                 int tab = t.IndexOf('\t');
-                if (tab >= 0 && tab < 6) start = tab + 1;
-                int end = Math.Min(t.Length, Source.LineLength) - 1;
+                if (!free && tab >= 0 && tab < 6) start = tab + 1;
+                int end = free ? t.Length - 1 : Math.Min(t.Length, Source.LineLength) - 1;
                 int bang = -1;
                 bool q = false;
                 for (int i = start; i <= end; i++)
@@ -809,6 +810,14 @@ namespace SpFortran.Compiler
                 }
                 if (bang >= 0) end = bang - 1;
                 while (start <= end && char.IsWhiteSpace(t[start])) start++;
+                if (free)
+                {
+                    int d = start;
+                    while (d <= end && char.IsDigit(t[d])) d++;
+                    if (d > start && d <= end && t[d] == ' ') { start = d; while (start <= end && char.IsWhiteSpace(t[start])) start++; }
+                    while (end >= start && char.IsWhiteSpace(t[end])) end--;
+                    if (end >= start && t[end] == '&') end--;
+                }
                 while (end >= start && char.IsWhiteSpace(t[end])) end--;
                 if (start <= end)
                     return "#line (" + line + ", " + (start + 1) + ") - (" + line + ", " + (end + 2) + ")"
@@ -882,7 +891,7 @@ namespace SpFortran.Compiler
                 case DoWhile w:
                     {
                         Line(w.Line, lab + "while (" + Cond(w.Cond) + ")");
-                        Block(w.Body);
+                        LoopBlock(w.Name, w.Body);
                         return;
                     }
                 default:
@@ -950,7 +959,31 @@ namespace SpFortran.Compiler
                     : "(int)((" + lim + " - " + a + " + " + st + ") / " + st + ")";
                 Line(d.Line, lab + "for (" + a + " = " + e1 + ", " + lim + " = " + e2 + ", " + st + " = " + e3 + ", " + v.C + " = " + a + ", " + n + " = " + trip + "; " + n + " > 0; " + n + "--, " + v.C + " += " + st + ")");
             }
-            Block(d.Body);
+            LoopBlock(d.Name, d.Body);
+        }
+
+        int loopDepth, loopSeq;
+        readonly List<(string name, int id)> namedLoops = new();
+
+        /// <summary>The body of a DO. A named loop gets two C# labels, at the end of the body (CYCLE name) and after the loop (EXIT name).</summary>
+        void LoopBlock(string name, List<Stmt> body)
+        {
+            loopDepth++;
+            if (name == null) Block(body);
+            else
+            {
+                int id = ++loopSeq;
+                namedLoops.Add((name, id));
+                Hidden("{");
+                ind++;
+                Stmts(body);
+                Hidden("__c" + id + ": ;");
+                ind--;
+                Hidden("}");
+                Hidden("__e" + id + ": ;");
+                namedLoops.RemoveAt(namedLoops.Count - 1);
+            }
+            loopDepth--;
         }
 
         string Simple(Stmt s)
@@ -959,6 +992,14 @@ namespace SpFortran.Compiler
             {
                 case AssignStmt a: return Assign(a.Lhs, a.Rhs);
                 case ContinueStmt: return ";";
+                case ExitStmt ex:
+                    {
+                        if (loopDepth == 0) throw Err((ex.Cycle ? "CYCLE" : "EXIT") + " is only allowed inside a DO loop");
+                        if (ex.Name == null) return ex.Cycle ? "continue;" : "break;";
+                        int at = namedLoops.FindLastIndex(n => n.name == ex.Name);
+                        if (at < 0) throw Err("no DO loop here is named " + ex.Name);
+                        return "goto __" + (ex.Cycle ? "c" : "e") + namedLoops[at].id + ";";
+                    }
                 case GotoStmt g: return "goto " + L(g.Target) + ";";
                 case ComputedGoto cg:
                     {

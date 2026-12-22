@@ -24,7 +24,7 @@
       <Private>true</Private>
     </Reference>
     <!-- show the Fortran sources in Solution Explorer (the .NET SDK lists them as None anyway) -->
-    <None Update="**\*.f;**\*.for;**\*.f77;**\*.inc" />
+    <None Update="**\*.f;**\*.for;**\*.f77;**\*.f90;**\*.f95;**\*.f03;**\*.f08;**\*.inc" />
   </ItemGroup>
 
   <UsingTask TaskName="FortranCompile" TaskFactory="RoslynCodeTaskFactory"
@@ -56,11 +56,11 @@
 
   <Target Name="_FortranCollect">
     <ItemGroup>
-      <_FortranSource Include="@(None);@(Content)" Condition="'%(Extension)' == '.f' or '%(Extension)' == '.for' or '%(Extension)' == '.f77' or '%(Extension)' == '.F' or '%(Extension)' == '.FOR'" />
+      <_FortranSource Include="@(None);@(Content)" Condition="'%(Extension)' == '.f' or '%(Extension)' == '.for' or '%(Extension)' == '.f77' or '%(Extension)' == '.F' or '%(Extension)' == '.FOR' or '%(Extension)' == '.f90' or '%(Extension)' == '.f95' or '%(Extension)' == '.f03' or '%(Extension)' == '.f08'" />
       <_FortranInclude Include="@(None);@(Content)" Condition="'%(Extension)' == '.inc' or '%(Extension)' == '.INC'" />
     </ItemGroup>
     <Error Condition="'@(_FortranSource)' == ''" Code="SF0003"
-           Text="This project has no Fortran program. Add a .f file (for example Program.f) to the project folder." />
+           Text="This project has no Fortran program. Add a .f or .f90 file (for example Program.f) to the project folder." />
   </Target>
 
 </Project>

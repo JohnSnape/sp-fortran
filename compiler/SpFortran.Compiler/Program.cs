@@ -11,7 +11,8 @@ namespace SpFortran.Compiler
     /// "file(line): error SF0001: message", which Visual Studio understands.
     /// --save: every local variable keeps its value between calls (as if SAVEd), like old
     /// compilers that gave all variables static storage.
-    /// --long-lines: statements may run past column 72.</summary>
+    /// --long-lines: statements may run past column 72.
+    /// --free: read every file as free-form source (files ending .f90, .f95, .f03, .f08 always are).</summary>
     public static class Driver
     {
         public static bool SaveAll;
@@ -23,11 +24,12 @@ namespace SpFortran.Compiler
             {
                 if (a == "--save") SaveAll = true;
                 else if (a == "--long-lines") Source.LineLength = 1000;
+                else if (a == "--free") Source.ForceFree = true;
                 else rest.Add(a);
             }
             if (rest.Count < 2)
             {
-                Console.Error.WriteLine("usage: spfortran OUTPUT-FOLDER FILE.f [FILE2.f ...] [--save] [--long-lines]");
+                Console.Error.WriteLine("usage: spfortran OUTPUT-FOLDER FILE.f [FILE2.f ...] [--save] [--long-lines] [--free]");
                 return 2;
             }
             string outDir = Path.GetFullPath(rest[0]);

@@ -98,6 +98,8 @@ namespace SpFortran.Compiler
         public List<Stmt> Else;
         public int ElseLine; public string ElseFile;
         public int EndLine;
+        /// <summary>SELECT CASE is built as an IF block whose conditions compare SelExpr.</summary>
+        public bool IsSelect; public Expr SelExpr;
     }
     public sealed class DoLoop : Stmt
     {
@@ -106,6 +108,7 @@ namespace SpFortran.Compiler
         public int Term = -1;        // terminal statement label, -1 for END DO
         public List<Stmt> Body = new();
         public int EndLine;
+        public string Name;          // construct name: name: DO ...
     }
     public sealed class DoWhile : Stmt
     {
@@ -113,7 +116,10 @@ namespace SpFortran.Compiler
         public int Term = -1;
         public List<Stmt> Body = new();
         public int EndLine;
+        public string Name;
     }
+    /// <summary>EXIT or CYCLE, of the innermost DO or of a named one.</summary>
+    public sealed class ExitStmt : Stmt { public bool Cycle; public string Name; }
     public sealed class ContinueStmt : Stmt { }
     public sealed class ReturnStmt : Stmt { public Expr Alt; }
     public sealed class StopStmt : Stmt { public string Code; public bool Pause; }

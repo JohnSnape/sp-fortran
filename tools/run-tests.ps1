@@ -25,7 +25,7 @@ function RunExe($exe, $dir, $in, $out) {
     return $LASTEXITCODE
 }
 
-foreach ($f in Get-ChildItem $tests -Filter *.f | Sort-Object Name) {
+foreach ($f in Get-ChildItem $tests | Where-Object { $_.Extension -in '.f', '.f90' } | Sort-Object Name) {
     $n = $f.BaseName
     if ($Only -and $n -ne $Only) { continue }
     $in = Join-Path $tests "$n.in"

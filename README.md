@@ -70,7 +70,7 @@ an undefined subroutine.
 ## Known limits
 
 - Recursion works with the Fortran 90 form `RECURSIVE FUNCTION F(N) RESULT(R)` (and `RECURSIVE SUBROUTINE`). A function can't call itself by its own name as the result variable, as in `F = N * F(N-1)`.
-- Fortran 90 modules work: `MODULE`, `CONTAINS`, `END MODULE` and `USE` (with `ONLY` and `=>` renames), in fixed-form source. Beyond them, `REAL*16`, free-form source, and the rest of Fortran 90 (derived types, `INTERFACE`, allocatable arrays, array arithmetic, internal procedures) are not supported. NAMELIST works on external units, not on internal files, and a name in the input may be followed by a subscript but not by a range or a substring. Neither are VAX
+- Free-form source works for files ending `.f90`, `.f95`, `.f03` or `.f08` (and `--free` on the command line makes every file free form). Fortran 90 modules work too: `MODULE`, `CONTAINS`, `END MODULE` and `USE`. Also accepted: `EXIT`, `CYCLE`, named and unnamed `DO ... END DO`, `SELECT CASE`, `==` and `/=`, `TRIM`, `LEN_TRIM` and `ADJUSTL`. The rest of Fortran 90 is not: derived types, `INTERFACE`, allocatable arrays, array arithmetic, internal procedures after a program's `CONTAINS`, and `REAL*16`. NAMELIST works on external units, not on internal files, and a name in the input may be followed by a subscript but not by a range or a substring. Neither are VAX
   `STRUCTURE`/`RECORD` and Cray pointers.
 - Watch expressions in the debugger use C# syntax with 0-based indexes. To see the Fortran
   element `TABLE(3)`, type `TABLE[2]`.

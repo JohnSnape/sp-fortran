@@ -133,6 +133,9 @@ namespace SpFortran.Compiler
                     }
 
                 // ---- character ----
+                case "LEN_TRIM": { N(1); var x = A(0); if (!x.T.IsChar) throw Err("LEN_TRIM needs CHARACTER"); return new X("__F.LenTrim(" + Strip(x.C) + ")", Ty.Int); }
+                case "TRIM": { N(1); var x = A(0); if (!x.T.IsChar) throw Err("TRIM needs CHARACTER"); return new X("__F.Trim(" + Strip(x.C) + ")", Ty.Chr(0)); }
+                case "ADJUSTL": { N(1); var x = A(0); if (!x.T.IsChar) throw Err("ADJUSTL needs CHARACTER"); return new X("__F.Adjustl(" + Strip(x.C) + ")", x.T); }
                 case "LEN": { N(1); var x = A(0); if (!x.T.IsChar) throw Err("LEN needs CHARACTER"); return new X(Paren(x.C) + ".Len", Ty.Int); }
                 case "INDEX": { N(2); var a = A(0); var b = A(1); if (!a.T.IsChar || !b.T.IsChar) throw Err("INDEX needs CHARACTER"); return new X("__F.Index(" + Strip(a.C) + ", " + Strip(b.C) + ")", Ty.Int); }
                 case "LGE": case "LGT": case "LLE": case "LLT":

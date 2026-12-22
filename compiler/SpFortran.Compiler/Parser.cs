@@ -816,8 +816,30 @@ namespace SpFortran.Compiler
 
         // ================================================================ executable statements
 
+        string pendingName;
+
+        /// <summary>True when the statement is the keyword alone, or the keyword and a construct name (END DO name).</summary>
+        bool IsKw(string kw)
+        {
+            if (sc.C == kw) return true;
+            return sc.StartsWith(kw) && sc.TopLevel('=', 0) < 0 && char.IsLetter(sc.Peek(kw.Length)) && IsName(sc.C.Substring(kw.Length));
+        }
+
         Stmt ParseExec(int label)
         {
+            // a construct name:  outer: DO ...
+            pendingName = null;
+            if (char.IsLetter(sc.Peek()))
+            {
+                int p0 = sc.P;
+                string nm = Ident();
+                if (sc.Peek() == ':' && sc.Peek(1) != ':' && (sc.StartsWith(":DO") || sc.StartsWith(":IF(") || sc.StartsWith(":SELECTCASE(")))
+                {
+                    sc.P++;
+                    pendingName = nm;
+                }
+                else sc.P = p0;
+            }
             // IF
             if (sc.StartsWith("IF("))
             {
@@ -862,13 +884,13 @@ namespace SpFortran.Compiler
                 sc.P += 7;
                 var cond = ParseExpr();
                 Expect(")");
-                if (!sc.Accept("THEN") || !sc.AtEnd) throw Err("ELSE IF (...) must end with THEN");
+                if (!sc.Accept("THEN") || !(sc.AtEnd || IsName(sc.Rest))) throw Err("ELSE IF (...) must end with THEN");
                 var body = new List<Stmt>();
                 ib.Arms.Add((cond, body, rs.File, rs.Line));
                 cur = body;
                 return null;
             }
-            if (sc.C == "ELSE")
+            if (IsKw("ELSE"))
             {
                 var ib = TopIf("ELSE");
                 if (ib.Else != null) throw Err("two ELSEs in one IF block");
@@ -877,7 +899,7 @@ namespace SpFortran.Compiler
                 cur = ib.Else;
                 return null;
             }
-            if (sc.C == "ENDIF")
+            if (IsKw("ENDIF"))
             {
                 var ib = TopIf("END IF");
                 ib.EndLine = rs.Line;
@@ -890,7 +912,7 @@ namespace SpFortran.Compiler
                 }
                 return null;
             }
-            if (sc.C == "ENDDO")
+            if (IsKw("ENDDO"))
             {
                 if (stack.Count == 0 || stack.Peek().frame is IfBlock) throw Err("END DO without DO");
                 var f = stack.Peek().frame;
@@ -917,6 +939,95 @@ namespace SpFortran.Compiler
                 return Mark(new AssignStmt { Lhs = lhs, Rhs = rhs });
             }
 
+            if (sc.Rest == "EXIT" || sc.Rest == "CYCLE" || (sc.StartsWith("EXIT") || sc.StartsWith("CYCLE")) && IsName(sc.Rest.Substring(sc.StartsWith("EXIT") ? 4 : 5)))
+            {
+                bool cyc = sc.StartsWith("CYCLE");
+                sc.P += cyc ? 5 : 4;
+                var ex = Mark(new ExitStmt { Cycle = cyc });
+                if (!sc.AtEnd) ex.Name = Ident();
+                ExpectEnd();
+                return ex;
+            }
+
+            // SELECT CASE (built as an IF block)
+            if (sc.StartsWith("SELECTCASE("))
+            {
+                sc.P += 10;
+                Expect("(");
+                var sel = ParseExpr();
+                Expect(")");
+                ExpectEnd();
+                var sb = Mark(new IfBlock { IsSelect = true, SelExpr = sel });
+                Add(sb, label);
+                stack.Push((sb, cur));
+                cur = new List<Stmt>();    // nothing may stand between SELECT CASE and the first CASE
+                return null;
+            }
+            if (sc.StartsWith("CASEDEFAULT") || sc.StartsWith("CASE("))
+            {
+                if (stack.Count == 0 || stack.Peek().frame is not IfBlock sib || !sib.IsSelect) throw Err("CASE without SELECT CASE");
+                if (sc.StartsWith("CASEDEFAULT"))
+                {
+                    if (sib.Else != null) throw Err("two CASE DEFAULT in one SELECT CASE");
+                    sib.Else = new List<Stmt>();
+                    sib.ElseFile = rs.File; sib.ElseLine = rs.Line;
+                    cur = sib.Else;
+                    return null;
+                }
+                sc.P += 4;
+                Expect("(");
+                Expr cond = null;
+                do
+                {
+                    Expr item;
+                    if (sc.Peek() == ':')
+                    {
+                        sc.P++;
+                        item = new Binary { Op = "LE", A = sib.SelExpr, B = ParseExpr() };
+                    }
+                    else
+                    {
+                        var lo = ParseExpr();
+                        if (AcceptOp(":"))
+                        {
+                            if (sc.Peek() == ',' || sc.Peek() == ')') item = new Binary { Op = "GE", A = sib.SelExpr, B = lo };
+                            else item = new Binary { Op = "AND", A = new Binary { Op = "GE", A = sib.SelExpr, B = lo }, B = new Binary { Op = "LE", A = sib.SelExpr, B = ParseExpr() } };
+                        }
+                        else item = new Binary { Op = "EQ", A = sib.SelExpr, B = lo };
+                    }
+                    cond = cond == null ? item : new Binary { Op = "OR", A = cond, B = item };
+                } while (AcceptOp(","));
+                Expect(")");
+                if (!sc.AtEnd && !IsName(sc.Rest)) throw Err("unexpected '" + Shorten(sc.Rest) + "'");
+                var body = new List<Stmt>();
+                sib.Arms.Add((cond, body, rs.File, rs.Line));
+                cur = body;
+                return null;
+            }
+            if (IsKw("ENDSELECT"))
+            {
+                if (stack.Count == 0 || stack.Peek().frame is not IfBlock sib || !sib.IsSelect) throw Err("END SELECT without SELECT CASE");
+                sib.EndLine = rs.Line;
+                if (sib.Arms.Count == 0)
+                {
+                    sib.Arms.Add((new Const { T = Ty.Log, L = sib.Else != null }, sib.Else ?? new List<Stmt>(), rs.File, rs.Line));
+                    sib.Else = null;
+                }
+                cur = stack.Pop().outer;
+                if (label > 0) Add(Mark(new ContinueStmt()), label);
+                return null;
+            }
+
+            // a bare DO: loops until EXIT
+            if (sc.C == "DO")
+            {
+                var forever = Mark(new DoWhile { Cond = new Const { T = Ty.Log, L = true }, Name = pendingName });
+                Add(forever, label);
+                stack.Push((forever, cur));
+                cur = forever.Body;
+                return null;
+            }
+
             // DO
             if (sc.StartsWith("DO"))
             {
@@ -928,7 +1039,7 @@ namespace SpFortran.Compiler
                 {
                     sc.P--;
                     Expect("(");
-                    var dw = Mark(new DoWhile { Cond = ParseExpr(), Term = term });
+                    var dw = Mark(new DoWhile { Cond = ParseExpr(), Term = term, Name = pendingName });
                     Expect(")");
                     ExpectEnd();
                     Add(dw, label);
@@ -938,7 +1049,7 @@ namespace SpFortran.Compiler
                 }
                 if (char.IsLetter(sc.Peek()) && sc.TopLevel('=', sc.P) > 0)
                 {
-                    var d = Mark(new DoLoop { Term = term });
+                    var d = Mark(new DoLoop { Term = term, Name = pendingName });
                     d.Var = Ident();
                     Expect("=");
                     d.E1 = ParseExpr();
@@ -1073,7 +1184,7 @@ namespace SpFortran.Compiler
 
         IfBlock TopIf(string what)
         {
-            if (stack.Count == 0 || stack.Peek().frame is not IfBlock ib) throw Err(what + " without IF ... THEN");
+            if (stack.Count == 0 || stack.Peek().frame is not IfBlock ib || ib.IsSelect) throw Err(what + " without IF ... THEN");
             return ib;
         }
 
@@ -1351,7 +1462,7 @@ namespace SpFortran.Compiler
             for (; ; )
             {
                 if (sc.Peek() == '*' && sc.Peek(1) != '*') { sc.P++; a = new Binary { Op = "*", A = a, B = Pow() }; }
-                else if (sc.Peek() == '/' && sc.Peek(1) != '/') { sc.P++; a = new Binary { Op = "/", A = a, B = Pow() }; }
+                else if (sc.Peek() == '/' && sc.Peek(1) != '/' && sc.Peek(1) != '=') { sc.P++; a = new Binary { Op = "/", A = a, B = Pow() }; }
                 else return a;
             }
         }

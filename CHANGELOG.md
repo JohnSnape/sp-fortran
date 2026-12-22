@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Free-form source: files ending `.f90`, `.f95`, `.f03` and `.f08` are read as free form (`--free` for every file; the SDK compiles them too). `!` comments anywhere, `&` continuation (also inside a string), `;` between statements, labels before the statement, no column limit. Also added, because free-form programs use them: `EXIT` and `CYCLE` (with loop names), a bare `DO`, `SELECT CASE`, construct names (`outer: do` ... `end do outer`), `==` and `/=` written without a space, and the intrinsics `TRIM`, `LEN_TRIM` and `ADJUSTL`.
 - Fortran 90 modules: `MODULE name ... CONTAINS ... END MODULE`, with variables (initial values allowed), `PARAMETER` constants and module procedures, and `USE module`, `USE module, ONLY: a, b` and `USE module, local => name`. A module can `USE` another and pass its names on. Also accepted: the `::` form of declarations with `PARAMETER`, `DIMENSION`, `SAVE`, `INTENT`, `PUBLIC` and `PRIVATE` (the last two are ignored), initial values (`INTEGER :: N = 0`), `REAL(8)`, `INTEGER(KIND=4)` and `CHARACTER(LEN=20)`. The source must still be fixed form.
 - Recursion: `RECURSIVE FUNCTION F(N) RESULT(R)` and `RECURSIVE SUBROUTINE`. A function with a `RESULT` clause can call itself; the program runs on a thread with a 512 MB stack, so recursion 1,000,000 deep works.
 - NAMELIST: the `NAMELIST /group/ names` statement, and `READ` and `WRITE` with `(unit, group)` or `NML=group`. Output and input match libf2c; names are matched without regard to case.

@@ -257,6 +257,24 @@ namespace SpFortran.Runtime
         public static bool Llt(FStr a, FStr b) => Cmp(a, b) < 0;
 
         /// <summary>INDEX (i_indx): position of b in a, or 0.</summary>
+        public static int LenTrim(FStr a)
+        {
+            int n = a.Len;
+            while (n > 0 && a[n - 1] == (byte)' ') n--;
+            return n;
+        }
+
+        public static FStr Trim(FStr a) => a.Sub(1, LenTrim(a));
+
+        public static FStr Adjustl(FStr a)
+        {
+            var r = FStr.New(a.Len);
+            int i = 0;
+            while (i < a.Len && a[i] == (byte)' ') i++;
+            r.Assign(a.Sub(i + 1));
+            return r;
+        }
+
         public static int Index(FStr a, FStr b)
         {
             int n = a.Len - b.Len + 1;
