@@ -71,7 +71,7 @@ namespace SpFortran.Compiler
             var mains = units.Where(x => x.Kind == "PROGRAM").ToList();
             if (mains.Count == 0) throw new CompileError(units.Count > 0 ? units[0].File : "", 1, "no main program");
             if (mains.Count > 1) throw new CompileError(mains[1].File, mains[1].Line, "more than one main program");
-            foreach (var x in units) { u = x; curFile = x.File; curLine = x.Line; Resolve(x); }
+            foreach (var x in units) EnsureResolved(x);
             foreach (var eu in entryUnits)
             {
                 var p = eu.Parent;
@@ -146,6 +146,90 @@ namespace SpFortran.Compiler
         static string CommonField(string block) => "__c_" + (block.Length == 0 ? "_BLANK" : block);
 
         // ================================================================ resolution
+
+        // ================================================================ modules
+
+        readonly HashSet<Unit> resolved = new();
+        readonly HashSet<Unit> resolving = new();
+        /// <summary>The variables of each module's COMMON block, in order (also for re-exported ones).</summary>
+        readonly Dictionary<string, List<Sym>> blockTemplates = new();
+
+        void EnsureResolved(Unit x)
+        {
+            if (resolved.Contains(x)) return;
+            if (!resolving.Add(x)) throw new CompileError(x.File, x.Line, "modules use each other in a circle at " + x.Name);
+            var (sf, sl, su) = (curFile, curLine, u);
+            ApplyUses(x);
+            u = x; curFile = x.File; curLine = x.Line;
+            Resolve(x);
+            if (x.IsModule && x.ModBlock != null)
+                blockTemplates[x.ModBlock] = x.Commons.Find(c => c.block == x.ModBlock).names.Select(n => x.Syms[n]).ToList();
+            resolving.Remove(x);
+            resolved.Add(x);
+            (curFile, curLine, u) = (sf, sl, su);
+        }
+
+        static bool IsExport(Sym s) => !s.Name.StartsWith("__h_") && (s.IsParam || s.Common != null && s.Common.StartsWith("__MOD_"));
+
+        /// <summary>USE: the module's constants become constants here, and its variables join its COMMON block under their
+        /// own (or renamed) names. Variables that aren't imported still occupy their place, under hidden names.</summary>
+        void ApplyUses(Unit x)
+        {
+            var vis = new Dictionary<string, Dictionary<string, string>>();
+            var blockOrder = new List<string>();
+            foreach (var us in x.Uses)
+            {
+                if (!byName.TryGetValue(us.Module, out var m) || !m.IsModule)
+                    throw new CompileError(us.File ?? x.File, us.Line, "module " + us.Module + " isn't in the files being compiled");
+                if (m == x) continue;
+                EnsureResolved(m);
+                var exports = m.SymOrder.Select(n => m.Syms[n]).Where(IsExport).ToList();
+                var chosen = new List<(string local, Sym s)>();
+                if (!us.Only)
+                {
+                    var renamed = us.Items.ToDictionary(i => i.orig, i => i.local);
+                    foreach (var s in exports) chosen.Add((renamed.TryGetValue(s.Name, out var l) ? l : s.Name, s));
+                }
+                else
+                {
+                    foreach (var (local, orig) in us.Items)
+                    {
+                        var s = exports.Find(e => e.Name == orig);
+                        if (s != null) chosen.Add((local, s));
+                        else if (byName.TryGetValue(orig, out var pu) && (pu.Kind == "FUNCTION" || pu.Kind == "SUBROUTINE"))
+                        {
+                            if (local != orig) throw new CompileError(us.File ?? x.File, us.Line, "renaming a procedure with => isn't supported (" + local + " => " + orig + ")");
+                        }
+                        else throw new CompileError(us.File ?? x.File, us.Line, "module " + m.Name + " has no " + orig);
+                    }
+                }
+                foreach (var (local, s) in chosen)
+                {
+                    if (s.IsParam)
+                    {
+                        var d = x.Get(local);
+                        d.IsParam = true; d.ParamVal = s.ParamVal; d.T = s.T; d.Typed = true; d.Dims = s.Dims;
+                    }
+                    else
+                    {
+                        if (!vis.TryGetValue(s.Common, out var map)) { vis[s.Common] = map = new(); blockOrder.Add(s.Common); }
+                        map[s.ModOrig] = local;
+                    }
+                }
+            }
+            foreach (var block in blockOrder)
+            {
+                var names = new List<string>();
+                foreach (var t in blockTemplates[block])
+                {
+                    string local = vis[block].TryGetValue(t.ModOrig, out var l) ? l : "__h_" + block + "_" + t.ModOrig;
+                    var d = x.Get(local);
+                    d.T = t.T; d.Typed = true; d.Dims = t.Dims; d.Common = block; d.ModOrig = t.ModOrig;
+                    names.Add(local);
+                }
+                x.Commons.Add((block, names));
+            }
+        }
 
         void Resolve(Unit x)
         {

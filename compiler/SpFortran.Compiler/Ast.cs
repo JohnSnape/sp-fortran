@@ -153,6 +153,7 @@ namespace SpFortran.Compiler
         public bool IsParam; public Expr ParamExpr; public Const ParamVal;
         public bool External, Intrinsic, Save, InData;
         public string Common;              // COMMON block name ("" blank common)
+        public string ModOrig;             // for a module variable: its name in the module's block
         public int Offset = -1;            // byte offset in COMMON block or EQUIVALENCE group
         public int Equiv = -1;             // EQUIVALENCE group number
         public int DummyIndex = -1;
@@ -175,6 +176,12 @@ namespace SpFortran.Compiler
         public string File; public int Line;
         public List<Expr> Targets = new();
         public List<(Expr rep, Expr value)> Values = new();   // rep null: once
+    }
+
+    public sealed class UseSpec
+    {
+        public string Module; public bool Only; public string File; public int Line;
+        public List<(string local, string orig)> Items = new();   // renames, or the ONLY list
     }
 
     public sealed class Unit
@@ -202,6 +209,10 @@ namespace SpFortran.Compiler
         public bool SaveAll;
         /// <summary>RESULT(name) of a FUNCTION; null when the result variable is the function's own name.</summary>
         public string Res;
+        /// <summary>A MODULE is kept as a BLOCKDATA-like unit: its variables are one COMMON block, its constants are PARAMETERs.</summary>
+        public bool IsModule;
+        public string ModBlock;
+        public List<UseSpec> Uses = new();
         public bool Recursive;
         public string ResultName => Res ?? Name;
         public List<string> Externals = new();

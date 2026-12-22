@@ -12,6 +12,7 @@ namespace SpFortran.Compiler
     {
         public readonly List<Unit> Units = new();
         Unit u;
+        Unit modOpen;   // the MODULE whose CONTAINS section we are in
         RawStmt rs;
         Scan sc;
         List<Stmt> cur;
@@ -35,6 +36,11 @@ namespace SpFortran.Compiler
                 rs = stmts.Count > 0 ? stmts[^1] : rs;
                 throw Err("missing END statement at the end of " + u.Name);
             }
+            if (modOpen != null)
+            {
+                rs = stmts.Count > 0 ? stmts[^1] : rs;
+                throw Err("missing END MODULE at the end of " + modOpen.Name);
+            }
         }
 
         CompileError Err(string msg) => new CompileError(rs.File, rs.Line, msg);
@@ -44,6 +50,7 @@ namespace SpFortran.Compiler
         void StartUnit(string kind, string name)
         {
             u = new Unit { Kind = kind, Name = name, File = rs.File, Line = rs.Line };
+            if (modOpen != null && !u.IsModule) u.Uses.Add(new UseSpec { Module = modOpen.Name, File = rs.File, Line = rs.Line });
             Units.Add(u);
             cur = u.Body;
             stack.Clear();
@@ -70,6 +77,20 @@ namespace SpFortran.Compiler
                 if (rs.Label < 0) throw Err("FORMAT statement without a label");
                 u.Formats[rs.Label] = FormatText(rs.Text);
                 return;
+            }
+
+            if (sc.StartsWith("ENDMODULE") && IsName(sc.C.Substring(9)))
+            {
+                if (u != null && u.IsModule) FinishModuleSpec();
+                else if (u != null) throw Err("missing END before END MODULE");
+                else if (modOpen == null) throw Err("END MODULE without a MODULE");
+                modOpen = null;
+                return;
+            }
+            if (sc.C == "CONTAINS")
+            {
+                if (u != null && u.IsModule) { FinishModuleSpec(); return; }
+                throw Err(u == null && modOpen != null ? "CONTAINS twice in a MODULE" : "CONTAINS is only supported in a MODULE (internal procedures aren't)");
             }
 
             if (u == null)
@@ -143,6 +164,15 @@ namespace SpFortran.Compiler
         /// <summary>PROGRAM, SUBROUTINE, FUNCTION, BLOCK DATA headers.</summary>
         bool TryHeader()
         {
+            if (sc.StartsWith("MODULE") && sc.C.Length > 6 && IsName(sc.C.Substring(6)) && !sc.C.StartsWith("MODULEPROCEDURE"))
+            {
+                if (modOpen != null) throw Err("a MODULE can't contain another MODULE");
+                string mname = sc.C.Substring(6);
+                StartUnit("BLOCKDATA", mname);
+                u.IsModule = true;
+                modOpen = u;
+                return true;
+            }
             if (sc.StartsWith("PROGRAM") && IsName(sc.C.Substring(7)))
             {
                 StartUnit("PROGRAM", sc.C.Length > 7 ? sc.C.Substring(7) : "MAIN");
@@ -193,6 +223,54 @@ namespace SpFortran.Compiler
             return false;
         }
 
+        /// <summary>At CONTAINS or END MODULE: the module's variables become one COMMON block.</summary>
+        void FinishModuleSpec()
+        {
+            var names = new List<string>();
+            foreach (var n in u.SymOrder)
+            {
+                var s = u.Syms[n];
+                if (s.IsParam || s.External || s.Intrinsic || s.StmtFunc != null || s.Common != null) continue;
+                names.Add(n);
+            }
+            if (names.Count > 0)
+            {
+                u.ModBlock = "__MOD_" + u.Name;
+                foreach (var n in names) { u.Syms[n].Common = u.ModBlock; u.Syms[n].ModOrig = n; }
+                u.Commons.Add((u.ModBlock, names));
+            }
+            u.EndLine = rs.Line;
+            u = null;
+            stack.Clear();
+        }
+
+        /// <summary>USE module [, ONLY: list] / USE module, local => name, ...</summary>
+        bool TryUse()
+        {
+            int save = sc.P;
+            if (!sc.StartsWith("USE") || !char.IsLetter(sc.Peek(3))) return false;
+            sc.P += 3;
+            string m = Ident();
+            if (!sc.AtEnd && sc.Peek() != ',') { sc.P = save; return false; }
+            var us = new UseSpec { Module = m, File = rs.File, Line = rs.Line };
+            if (AcceptOp(","))
+            {
+                if (sc.Accept("ONLY")) { Expect(":"); us.Only = true; }
+                if (!sc.AtEnd)
+                {
+                    do
+                    {
+                        string a = Ident();
+                        if (AcceptOp("=>")) { string b = Ident(); us.Items.Add((a, b)); }
+                        else us.Items.Add((a, a));
+                    } while (AcceptOp(","));
+                }
+            }
+            ExpectEnd();
+            u.Uses.Add(us);
+            return true;
+        }
+
         void DummyList()
         {
             if (sc.AtEnd) return;
@@ -228,6 +306,13 @@ namespace SpFortran.Compiler
         {
             int save = sc.P;
             if (sc.StartsWith("IMPLICIT")) { sc.P += 8; Implicit(); return true; }
+            if (TryUse()) return true;
+            if ((sc.StartsWith("PUBLIC") || sc.StartsWith("PRIVATE")) && sc.TopLevel('=', 0) < 0 && (sc.C == "PUBLIC" || sc.C == "PRIVATE" || sc.Peek(sc.StartsWith("PUBLIC") ? 6 : 7) == ':' || char.IsLetter(sc.Peek(sc.StartsWith("PUBLIC") ? 6 : 7))))
+            {
+                // everything in a module is visible to its users; PUBLIC and PRIVATE are accepted and ignored
+                sc.P = sc.C.Length;
+                return true;
+            }
             if (sc.StartsWith("DIMENSION") && char.IsLetter(sc.Peek(9))) { sc.P += 9; DeclList(Ty.None, false); return true; }
             if (sc.StartsWith("PARAMETER(")) { sc.P += 9; Parameter(); return true; }
             if (sc.StartsWith("COMMON") && (sc.Peek(6) == '/' || char.IsLetter(sc.Peek(6))) && sc.TopLevel('=', 0) < 0) { sc.P += 6; Common(); return true; }
@@ -304,7 +389,7 @@ namespace SpFortran.Compiler
             }
 
             // statement function: NAME(a, b) = expr, before the first executable statement
-            if (!seenExec && char.IsLetter(sc.Peek()))
+            if (!seenExec && char.IsLetter(sc.Peek()) && !sc.C.Contains("::"))
             {
                 int eq = sc.TopLevel('=', 0);
                 if (eq > 0 && sc.TopLevel(',', eq) < 0)
@@ -345,9 +430,22 @@ namespace SpFortran.Compiler
                 if (TypeKeyword(out Ty t))
                 {
                     if (sc.StartsWith("FUNCTION")) throw Err("FUNCTION statement in the middle of a program unit (missing END?)");
-                    AcceptOp(",");
+                    var at = new Attr();
+                    while (AcceptOp(","))
+                    {
+                        string an = Ident();
+                        switch (an)
+                        {
+                            case "PARAMETER": at.Param = true; break;
+                            case "DIMENSION": at.Dims = Dims(); break;
+                            case "SAVE": at.Save = true; break;
+                            case "INTENT": Expect("("); Ident(); Expect(")"); break;
+                            case "OPTIONAL": case "PUBLIC": case "PRIVATE": case "EXTERNAL": case "INTRINSIC": break;
+                            default: throw Err(an + " isn't supported");
+                        }
+                    }
                     if (sc.StartsWith("::")) sc.P += 2;
-                    DeclList(t, true);
+                    DeclList(t, true, at);
                     return true;
                 }
             }
@@ -373,6 +471,19 @@ namespace SpFortran.Compiler
             {
                 t = Ty.Chr(1);
                 if (sc.Peek() == '*') { sc.P++; t = CharLen(); }
+                else if (sc.Peek() == '(' && (sc.StartsWith("(LEN=") || sc.StartsWith("(*)") || char.IsDigit(sc.Peek(1))))
+                {
+                    // Fortran 90: CHARACTER(LEN=20), CHARACTER(20), CHARACTER(LEN=*)
+                    sc.P++;
+                    sc.Accept("LEN=");
+                    if (sc.Peek() == '*') { sc.P++; Expect(")"); t = Ty.Chr(-1); }
+                    else
+                    {
+                        var e = ParseExpr();
+                        Expect(")");
+                        t = e is Const c && c.T.IsInt ? Ty.Chr((int)c.I) : new Ty(BT.Char, 0) { LenExpr = e };
+                    }
+                }
                 return Ok();
             }
             return false;
@@ -386,6 +497,16 @@ namespace SpFortran.Compiler
 
         int StarLen()
         {
+            if (sc.Peek() == '(' && (char.IsDigit(sc.Peek(1)) || sc.StartsWith("(KIND=")))
+            {
+                // Fortran 90 kind: REAL(8), INTEGER(KIND=4)
+                sc.P++;
+                if (sc.Accept("KIND=")) { }
+                int k = sc.Digits();
+                if (k < 0) throw Err("expected a kind number");
+                Expect(")");
+                return k;
+            }
             if (sc.Peek() != '*') return 0;
             sc.P++;
             if (sc.Peek() == '(') { sc.P++; int n = sc.Digits(); Expect(")"); return n; }
@@ -411,7 +532,9 @@ namespace SpFortran.Compiler
             return Ty.Chr(d);
         }
 
-        void DeclList(Ty t, bool typed)
+        sealed class Attr { public bool Param, Save; public List<Dim> Dims; }
+
+        void DeclList(Ty t, bool typed, Attr at = null)
         {
             do
             {
@@ -433,6 +556,7 @@ namespace SpFortran.Compiler
                     if (s.IsArray) throw Err(name + " is already an array");
                     s.Dims = Dims();
                 }
+                else if (at != null && at.Dims != null) s.Dims = at.Dims;
                 if (typed && sc.Peek() == '*' && t.IsChar) { sc.P++; mine = CharLen(); }
                 if (typed)
                 {
@@ -441,6 +565,25 @@ namespace SpFortran.Compiler
                     s.Typed = true;
                     s.DeclFile = rs.File; s.DeclLine = rs.Line;
                 }
+                if (at != null && at.Save) s.Save = true;
+                if (sc.Peek() == '=' && !sc.StartsWith("=="))
+                {
+                    sc.P++;
+                    var init = ParseExpr();
+                    if (at != null && at.Param)
+                    {
+                        s.IsParam = true; s.ParamExpr = init;
+                        s.DeclFile = rs.File; s.DeclLine = rs.Line;
+                    }
+                    else
+                    {
+                        var d = new DataStmt { File = rs.File, Line = rs.Line };
+                        d.Targets.Add(new NameRef { Name = name });
+                        d.Values.Add((null, init));
+                        u.Data.Add(d);
+                    }
+                }
+                else if (at != null && at.Param) throw Err(name + " is a PARAMETER and needs a value");
                 if (sc.Peek() == '/')
                 {
                     // INTEGER X /5/ (DEC extension): like DATA
