@@ -168,7 +168,7 @@ namespace SpFortran.Compiler
             {
                 var hs = H.Get(n);
                 var d = x.Get(n);
-                d.T = hs.T; d.Typed = true; d.Dims = hs.Dims; d.DummyIndex = x.Args.Count;
+                d.T = hs.T; d.Typed = true; d.Dims = hs.Dims; d.Alloc = hs.Alloc; d.DummyIndex = x.Args.Count;
                 x.Args.Add(n);
             }
         }

@@ -138,6 +138,8 @@ namespace SpFortran.Compiler
     public sealed class ExitStmt : Stmt { public bool Cycle; public string Name; }
     public sealed class ContinueStmt : Stmt { }
     public sealed class ReturnStmt : Stmt { public Expr Alt; }
+    public sealed class AllocItem { public NameRef Ref; public List<Dim> Dims; }
+    public sealed class AllocStmt : Stmt { public bool Dealloc; public List<AllocItem> Items = new(); public Expr Stat; }
     public sealed class StopStmt : Stmt { public string Code; public bool Pause; }
     public sealed class AssignLabel : Stmt { public int Target; public string Var; }
     public sealed class EndStmt : Stmt { }
@@ -164,7 +166,7 @@ namespace SpFortran.Compiler
 
     // ------------------------------------------------------------------ program units
 
-    public sealed class Dim { public Expr Lo, Hi; /* Hi null: assumed size (*) */ }
+    public sealed class Dim { public Expr Lo, Hi; /* Hi null: assumed size (*) */ public bool Deferred; /* (:) of an allocatable array */ }
 
     public sealed class Sym
     {
@@ -182,6 +184,7 @@ namespace SpFortran.Compiler
         public bool IsProcDummy;           // dummy used as a procedure
         public bool NeedsBox;              // a scalar passed to an array dummy: lives in a 1-element array
         public bool NeedsRaw;              // an array passed as another type: byte-backed
+        public bool Alloc;                 // ALLOCATABLE array: an FAlloc object, bounds known at run time
         public StmtFunc StmtFunc;
         public bool AssignTarget;          // ASSIGN n TO this
         public bool Used;

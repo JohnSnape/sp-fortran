@@ -230,7 +230,7 @@ namespace SpFortran.Compiler
                 {
                     string local = vis[block].TryGetValue(t.ModOrig, out var l) ? l : "__h_" + block + "_" + t.ModOrig;
                     var d = x.Get(local);
-                    d.T = t.T; d.Typed = true; d.Dims = t.Dims; d.Common = block; d.ModOrig = t.ModOrig;
+                    d.T = t.T; d.Typed = true; d.Dims = t.Dims; d.Common = block; d.ModOrig = t.ModOrig; d.Alloc = t.Alloc;
                     names.Add(local);
                 }
                 x.Commons.Add((block, names));
@@ -401,7 +401,7 @@ namespace SpFortran.Compiler
                 {
                     var s = x.Syms[n];
                     s.Offset = off;
-                    off += ByteSize(s);
+                    if (!s.Alloc) off += ByteSize(s);
                 }
                 commonSize[block] = Math.Max(commonSize.TryGetValue(block, out int old) ? old : 0, off);
             }
@@ -546,12 +546,12 @@ namespace SpFortran.Compiler
             BT.Log1 or BT.Log2 or BT.Log4 => "bool", BT.Char => "FStr", BT.Deriv => "FRec", _ => "int",
         };
 
-        string ArrType(Sym s) => s.T.IsChar ? "FChars" : "FArr<" + Cs(s.T) + ">";
+        string ArrType(Sym s) => s.Alloc ? "FAlloc<" + Cs(s.T) + ">" : s.T.IsChar ? "FChars" : "FArr<" + Cs(s.T) + ">";
 
         string StaticField(Sym s) => "__s_" + u.Name + "_" + s.Name;
 
         /// <summary>Whether this array is a plain .NET array (T[]) rather than an FArr view.</summary>
-        bool PlainArray(Sym s) => !s.T.IsChar && !s.NeedsRaw && (Kind(s) == SK.Local || Kind(s) == SK.Static);
+        bool PlainArray(Sym s) => !s.Alloc && !s.T.IsChar && !s.NeedsRaw && (Kind(s) == SK.Local || Kind(s) == SK.Static);
 
         // ================================================================ a program unit
 
@@ -641,7 +641,8 @@ namespace SpFortran.Compiler
                 if (x.Kind == "PROGRAM" && name == x.Name) continue;
                 var k = Kind(s);
                 string t = Cs(s.T);
-                if (s.T.IsDeriv) DerivDecl(x, s, name, k, m);
+                if (s.Alloc) AllocDecl(x, s, name, k, m);
+                else if (s.T.IsDeriv) DerivDecl(x, s, name, k, m);
                 else switch (k)
                 {
                     case SK.Param:
@@ -718,7 +719,7 @@ namespace SpFortran.Compiler
                         break;
                 }
                 // variable bounds of dummy arrays: extents fixed at entry
-                if (s.IsArray && (k == SK.Dummy))
+                if (s.IsArray && (k == SK.Dummy) && !s.Alloc)
                 {
                     for (int i = 0; i < s.Dims.Count; i++)
                     {
@@ -743,9 +744,10 @@ namespace SpFortran.Compiler
 
         static string LoName(Sym s, int i) => "__lo_" + s.Name + "_" + (i + 1);
         static string ExtName(Sym s, int i) => "__ext_" + s.Name + "_" + (i + 1);
-        string LoCode(Sym s, int i) => s.Dims[i].Lo is Const c ? c.I.ToString(CultureInfo.InvariantCulture) : LoName(s, i);
+        string LoCode(Sym s, int i) => s.Alloc ? s.Name + ".Lo[" + i + "]" : s.Dims[i].Lo is Const c ? c.I.ToString(CultureInfo.InvariantCulture) : LoName(s, i);
         string ExtCode(Sym s, int i)
         {
+            if (s.Alloc) return s.Name + ".Ext[" + i + "]";
             var d = s.Dims[i];
             if (d.Lo is Const lo && d.Hi is Const hi) return (hi.I - lo.I + 1).ToString(CultureInfo.InvariantCulture);
             return ExtName(s, i);
@@ -754,6 +756,7 @@ namespace SpFortran.Compiler
         /// <summary>Total element count as code (for whole-array I/O).</summary>
         string CountCode(Sym s)
         {
+            if (s.Alloc) return s.Name + ".Size";
             int n = Count(s);
             if (n >= 0) return n.ToString(CultureInfo.InvariantCulture);
             var parts = new List<string>();
@@ -1051,6 +1054,7 @@ namespace SpFortran.Compiler
                     }
                     return Return();
                 case EndStmt: return Return();
+                case AllocStmt al: return AllocStatement(al);
                 case StopStmt st:
                     if (st.Pause) return "__F.Pause(" + Fold.CsString(st.Code) + ");";
                     return st.Code.Length == 0 ? "__F.Stop();" : "__F.Stop(" + Fold.CsString(st.Code) + ");";
@@ -1227,6 +1231,11 @@ namespace SpFortran.Compiler
                     return cx.C;
                 }
             }
+            if (ds.Alloc)
+            {
+                if (a is NameRef aa && aa.Args == null && !aa.HasSub && u.Syms.TryGetValue(aa.Name, out var asy) && asy.Alloc && asy.T.B == ds.T.B) { asy.Used = true; return aa.Name; }
+                throw Err(what + " must be an ALLOCATABLE array of type " + ds.T);
+            }
             if (ds.IsArray)
             {
                 // whole array, or an element (the array from there on)
@@ -1237,6 +1246,7 @@ namespace SpFortran.Compiler
                     string idx = r.Args == null ? null : Index(s, r.Args);
                     if (s.T.B != ds.T.B)
                     {
+                        if (s.Alloc) throw Err(what + ": an ALLOCATABLE array can't be passed as an array of another type");
                         // an array passed as another type (a "work array"): both views share the bytes
                         if (Kind(s) == SK.Local || Kind(s) == SK.Static) s.NeedsRaw = true;
                         return r.Name + ".As<" + Cs(ds.T) + ">(" + (idx ?? "0") + ")";

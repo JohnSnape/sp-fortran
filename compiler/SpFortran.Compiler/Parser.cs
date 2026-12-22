@@ -482,6 +482,7 @@ namespace SpFortran.Compiler
                             case "PARAMETER": at.Param = true; break;
                             case "DIMENSION": at.Dims = Dims(); break;
                             case "SAVE": at.Save = true; break;
+                            case "ALLOCATABLE": at.Alloc = true; break;
                             case "INTENT": Expect("("); Ident(); Expect(")"); break;
                             case "OPTIONAL": case "PUBLIC": case "PRIVATE": case "EXTERNAL": case "INTRINSIC": break;
                             default: throw Err(an + " isn't supported");
@@ -576,7 +577,7 @@ namespace SpFortran.Compiler
             return Ty.Chr(d);
         }
 
-        sealed class Attr { public bool Param, Save; public List<Dim> Dims; }
+        sealed class Attr { public bool Param, Save, Alloc; public List<Dim> Dims; }
 
         void DeclList(Ty t, bool typed, Attr at = null)
         {
@@ -610,6 +611,14 @@ namespace SpFortran.Compiler
                     s.DeclFile = rs.File; s.DeclLine = rs.Line;
                 }
                 if (at != null && at.Save) s.Save = true;
+                if (at != null && at.Alloc)
+                {
+                    if (s.Dims == null || s.Dims.Any(q => !q.Deferred)) throw Err(name + " is ALLOCATABLE, so its dimensions are written (:) or (:,:)");
+                    if (t.IsChar) throw Err("allocatable CHARACTER arrays aren't supported");
+                    if (t.IsDeriv) throw Err("allocatable arrays of derived type aren't supported");
+                    s.Alloc = true;
+                }
+                else if (s.Dims != null && s.Dims.Any(q => q.Deferred)) throw Err(name + " has (:) bounds but isn't ALLOCATABLE (assumed-shape arrays aren't supported)");
                 if (sc.Peek() == '=' && !sc.StartsWith("=="))
                 {
                     sc.P++;
@@ -660,7 +669,8 @@ namespace SpFortran.Compiler
             do
             {
                 var d = new Dim();
-                if (sc.Peek() == '*') { sc.P++; d.Lo = One(); d.Hi = null; }
+                if (sc.Peek() == ':' && (sc.Peek(1) == ',' || sc.Peek(1) == ')')) { sc.P++; d.Deferred = true; }
+                else if (sc.Peek() == '*') { sc.P++; d.Lo = One(); d.Hi = null; }
                 else
                 {
                     var a = ParseExpr();
@@ -1169,6 +1179,36 @@ namespace SpFortran.Compiler
                 if (!sc.AtEnd) r.Alt = ParseExpr();
                 ExpectEnd();
                 return r;
+            }
+            if ((sc.StartsWith("ALLOCATE(") || sc.StartsWith("DEALLOCATE(")) && sc.C.EndsWith(")"))
+            {
+                bool dealloc = sc.StartsWith("DEALLOCATE");
+                sc.P += dealloc ? 11 : 9;
+                var al = Mark(new AllocStmt { Dealloc = dealloc });
+                do
+                {
+                    if (sc.StartsWith("STAT=")) { sc.P += 5; al.Stat = ParseExpr(); continue; }
+                    if (sc.StartsWith("ERRMSG=")) throw Err("ERRMSG= isn't supported");
+                    if (sc.StartsWith("SOURCE=") || sc.StartsWith("MOLD=")) throw Err("SOURCE= and MOLD= aren't supported");
+                    var item = new AllocItem { Ref = new NameRef { Name = Ident() } };
+                    if (!dealloc)
+                    {
+                        Expect("(");
+                        item.Dims = new List<Dim>();
+                        do
+                        {
+                            var d = new Dim();
+                            var a = ParseExpr();
+                            if (AcceptOp(":")) { d.Lo = a; d.Hi = ParseExpr(); } else { d.Lo = One(); d.Hi = a; }
+                            item.Dims.Add(d);
+                        } while (AcceptOp(","));
+                        Expect(")");
+                    }
+                    al.Items.Add(item);
+                } while (AcceptOp(","));
+                Expect(")");
+                ExpectEnd();
+                return al;
             }
             if (sc.StartsWith("STOP") || sc.StartsWith("PAUSE"))
             {

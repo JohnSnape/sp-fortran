@@ -132,6 +132,9 @@ namespace SpFortran.Compiler
                         return new X("__F.Conjg(" + Strip(x.C) + ")", x.T);
                     }
 
+                // ---- arrays ----
+                case "ALLOCATED": case "SIZE": case "LBOUND": case "UBOUND": return ArrayIntrinsic(name, args);
+
                 // ---- character ----
                 case "LEN_TRIM": { N(1); var x = A(0); if (!x.T.IsChar) throw Err("LEN_TRIM needs CHARACTER"); return new X("__F.LenTrim(" + Strip(x.C) + ")", Ty.Int); }
                 case "TRIM": { N(1); var x = A(0); if (!x.T.IsChar) throw Err("TRIM needs CHARACTER"); return new X("__F.Trim(" + Strip(x.C) + ")", Ty.Chr(0)); }
