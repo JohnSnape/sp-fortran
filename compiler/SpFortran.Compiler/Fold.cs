@@ -79,8 +79,10 @@ namespace SpFortran.Compiler
         public static int Size(Ty t) => t.B switch
         {
             BT.Int1 or BT.Log1 => 1, BT.Int2 or BT.Log2 => 2, BT.Int4 or BT.Log4 or BT.Real4 => 4,
-            BT.Int8 or BT.Real8 or BT.Cplx8 => 8, BT.Cplx16 => 16, BT.Char => Math.Max(t.Len, 0), _ => 0,
+            BT.Int8 or BT.Real8 or BT.Cplx8 => 8, BT.Cplx16 => 16, BT.Char => Math.Max(t.Len, 0), BT.Deriv => DerivSize(t.TypeName), _ => 0,
         };
+
+        public static Func<string, int> DerivSize = _ => 0;
 
         public static Const Neg(Const c)
         {

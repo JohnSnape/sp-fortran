@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -11,6 +12,9 @@ namespace SpFortran.Compiler
     public sealed class Parser
     {
         public readonly List<Unit> Units = new();
+        public readonly Dictionary<string, TypeDef> Types = new();
+        Unit typeOuter;     // while a TYPE ... END TYPE block is read: the unit it is in
+        TypeDef typeCur;
         Unit u;
         Unit modOpen;   // the MODULE whose CONTAINS section we are in
         Unit hostOpen;  // the program or procedure whose internal procedures we are reading
@@ -56,7 +60,11 @@ namespace SpFortran.Compiler
         void StartUnit(string kind, string name)
         {
             u = new Unit { Kind = kind, Name = name, File = rs.File, Line = rs.Line };
-            if (hostOpen != null && (kind == "SUBROUTINE" || kind == "FUNCTION")) u.Host = hostOpen;
+            if (hostOpen != null && (kind == "SUBROUTINE" || kind == "FUNCTION"))
+            {
+                u.Host = hostOpen;
+                u.Uses.AddRange(hostOpen.Uses);   // what the host takes from modules, its internal procedures see too
+            }
             if (modOpen != null && !u.IsModule) u.Uses.Add(new UseSpec { Module = modOpen.Name, File = rs.File, Line = rs.Line });
             Units.Add(u);
             cur = u.Body;
@@ -94,6 +102,20 @@ namespace SpFortran.Compiler
                 modOpen = null;
                 return;
             }
+            if (typeCur != null)
+            {
+                if (sc.StartsWith("ENDTYPE") && IsName(sc.C.Substring(7)))
+                {
+                    typeCur.Comps.AddRange(u.SymOrder.Select(n => u.Syms[n]));
+                    typeCur.Defaults.AddRange(u.Data);
+                    typeCur = null;
+                    u = typeOuter; typeOuter = null;
+                    return;
+                }
+                if (sc.C == "SEQUENCE") return;
+                if (sc.C == "CONTAINS") throw Err("procedures bound to a type (CONTAINS in a TYPE) aren't supported");
+            }
+            else if (u != null && TryTypeDef()) return;
             if (sc.C == "CONTAINS")
             {
                 if (u != null && u.IsModule) { FinishModuleSpec(); return; }
@@ -444,7 +466,7 @@ namespace SpFortran.Compiler
             }
 
             // type declarations
-            if (sc.TopLevel('=', 0) < 0 || sc.StartsWith("CHARACTER") || sc.StartsWith("INTEGER") || sc.StartsWith("REAL") || sc.StartsWith("LOGICAL"))
+            if (sc.TopLevel('=', 0) < 0 || sc.StartsWith("CHARACTER") || sc.StartsWith("INTEGER") || sc.StartsWith("REAL") || sc.StartsWith("LOGICAL") || sc.StartsWith("TYPE("))
             {
                 int eqp = sc.TopLevel('=', 0);
                 if (eqp >= 0 && sc.TopLevel(',', eqp) < 0 && !sc.C.Contains("::")) { sc.P = save; return false; }
@@ -481,6 +503,7 @@ namespace SpFortran.Compiler
         {
             t = Ty.None;
             int save = sc.P;
+            if (sc.StartsWith("TYPE(") && !sc.C.StartsWith("TYPE(*)")) { sc.P += 5; string tn = Ident(); Expect(")"); t = Ty.Derived(tn); return Ok(); }
             if (sc.Accept("DOUBLEPRECISION")) { t = Ty.Dbl; return true; }
             if (sc.Accept("DOUBLECOMPLEX")) { t = Ty.DCplx; return true; }
             if (sc.Accept("BYTE")) { t = new Ty(BT.Int1); return true; }
@@ -590,6 +613,7 @@ namespace SpFortran.Compiler
                 if (sc.Peek() == '=' && !sc.StartsWith("=="))
                 {
                     sc.P++;
+                    if (t.IsDeriv) throw Err("an initial value for a derived-type variable isn't supported; assign it in the code");
                     var init = ParseExpr();
                     if (at != null && at.Param)
                     {
@@ -1549,6 +1573,46 @@ namespace SpFortran.Compiler
         }
 
         Expr NameTail(string name)
+        {
+            var first = NameTail0(name);
+            if (sc.Peek() != '%') return first;
+            var last = (NameRef)first;
+            while (sc.Peek() == '%')
+            {
+                sc.P++;
+                string comp = Ident();
+                var n = (NameRef)NameTail0(comp);
+                last.Next = n;
+                last = n;
+            }
+            return first;
+        }
+
+        /// <summary>TYPE name, TYPE :: name or TYPE, attributes :: name: the start of a derived type definition.</summary>
+        bool TryTypeDef()
+        {
+            if (!sc.StartsWith("TYPE") || sc.StartsWith("TYPE(") || sc.TopLevel('=', 0) >= 0) return false;
+            char c = sc.Peek(4);
+            if (!(char.IsLetter(c) || c == ',' || c == ':')) return false;
+            int save = sc.P;
+            sc.P += 4;
+            while (AcceptOp(","))
+            {
+                string at = Ident();
+                if (at == "EXTENDS" || at == "ABSTRACT" || at == "BIND") throw Err("type extension isn't supported");
+            }
+            if (sc.StartsWith("::")) sc.P += 2;
+            string name = Ident();
+            ExpectEnd();
+            if (Types.ContainsKey(name)) throw Err("the type " + name + " is already defined");
+            typeCur = new TypeDef { Name = name, File = rs.File, Line = rs.Line, Home = u };
+            Types[name] = typeCur;
+            typeOuter = u;
+            u = new Unit { Kind = "TYPE", Name = "TYPE " + name, File = rs.File, Line = rs.Line };
+            return true;
+        }
+
+        Expr NameTail0(string name)
         {
             var r = new NameRef { Name = name };
             if (sc.Peek() != '(') return r;

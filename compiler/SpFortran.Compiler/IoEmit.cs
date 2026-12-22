@@ -231,7 +231,20 @@ namespace SpFortran.Compiler
                 return;
             }
             // whole array
-            if (item is NameRef r && r.Args == null && !r.HasSub && u.Syms.TryGetValue(r.Name, out var s) && s.IsArray)
+            if (item is NameRef dr && dr.Args == null && dr.Next == null && !dr.HasSub && u.Syms.TryGetValue(dr.Name, out var dsym) && dsym.T.IsDeriv)
+            {
+                dsym.Used = true;
+                if (dsym.IsArray)
+                {
+                    string dk = Temp("int", "__k");
+                    var sbk = new StringBuilder();
+                    IoDeriv(dr.Name + ".Sub(" + dk + " * " + TypeSize(dsym.T.TypeName) + ")", dsym.T, read, sbk);
+                    sb.Append("for (").Append(dk).Append(" = 0; ").Append(dk).Append(" < ").Append(CountCode(dsym)).Append("; ").Append(dk).Append("++) { ").Append(sbk).Append("} ");
+                }
+                else IoDeriv(dr.Name, dsym.T, read, sb);
+                return;
+            }
+            if (item is NameRef r && r.Args == null && r.Next == null && !r.HasSub && u.Syms.TryGetValue(r.Name, out var s) && s.IsArray)
             {
                 s.Used = true;
                 string k = Temp("int", "__k");
@@ -243,10 +256,14 @@ namespace SpFortran.Compiler
             if (read)
             {
                 var x = Lvalue(item);
+                if (x.ArrView) { IoCompArray(x, true, sb); return; }
+                if (x.T.IsDeriv) { IoDeriv(x.C, x.T, true, sb); return; }
                 sb.Append(x.T.IsChar ? "__F.R(" + Strip(x.C) + "); " : "__F.R(ref " + x.C + "); ");
                 return;
             }
             var w = Expr(item);
+            if (w.ArrView) { IoCompArray(w, false, sb); return; }
+            if (w.T.IsDeriv) { IoDeriv(w.C, w.T, false, sb); return; }
             if (w.T.B == BT.Int1 || w.T.B == BT.Int2) sb.Append("__F.W((" + Cs(w.T) + ")" + Paren(w.C) + "); ");
             else sb.Append("__F.W(").Append(Strip(w.C)).Append("); ");
         }

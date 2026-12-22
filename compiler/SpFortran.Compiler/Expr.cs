@@ -219,6 +219,9 @@ namespace SpFortran.Compiler
             if (stmtFuncArgs != null && r.Args == null && stmtFuncArgs.TryGetValue(r.Name, out var sa))
                 return r.HasSub ? Substring(sa, r) : sa;
             u.Syms.TryGetValue(r.Name, out var s);
+            if (r.Next != null) return CompChain(r, s);
+            if (s != null && s.T.IsDeriv && s.StmtFunc == null && !s.IsParam) return DerivBase(r, s);
+            if (r.Args != null && types.ContainsKey(r.Name) && (s == null || !s.IsArray)) return Constructor(r);
             if (s != null && s.StmtFunc != null && r.Args != null) return StmtFuncCall(s, r);
             if (s != null && s.IsParam)
             {

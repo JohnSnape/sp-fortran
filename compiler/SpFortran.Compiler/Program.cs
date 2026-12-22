@@ -44,7 +44,7 @@ namespace SpFortran.Compiler
             {
                 var p = new Parser();
                 foreach (var f in files) p.ParseFile(Source.Read(f));
-                string cs = new Emitter(p.Units, cls).Emit();
+                string cs = new Emitter(p.Units, cls, p.Types).Emit();
                 Directory.CreateDirectory(outDir);
                 File.WriteAllText(Path.Combine(outDir, name + ".cs"), cs);
                 return 0;

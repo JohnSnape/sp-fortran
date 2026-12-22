@@ -3,7 +3,7 @@ using System.Collections.Generic;
 namespace SpFortran.Compiler
 {
     /// <summary>Fortran data types. Int1..Int8 are INTEGER*1..*8, Log1..Log4 LOGICAL*1..*4.</summary>
-    public enum BT { None, Int1, Int2, Int4, Int8, Real4, Real8, Cplx8, Cplx16, Log1, Log2, Log4, Char }
+    public enum BT { None, Int1, Int2, Int4, Int8, Real4, Real8, Cplx8, Cplx16, Log1, Log2, Log4, Char, Deriv }
 
     public struct Ty
     {
@@ -11,14 +11,17 @@ namespace SpFortran.Compiler
         /// <summary>CHARACTER length: &gt;0 known, -1 for (*) (from the actual argument), 0 unknown yet.</summary>
         public int Len;
         public Expr LenExpr;   // CHARACTER*(expr) before it is evaluated
-        public Ty(BT b, int len = 0) { B = b; Len = len; LenExpr = null; }
+        public string TypeName; // derived type: its name
+        public Ty(BT b, int len = 0) { B = b; Len = len; LenExpr = null; TypeName = null; }
+        public bool IsDeriv => B == BT.Deriv;
+        public static Ty Derived(string name) => new(BT.Deriv) { TypeName = name };
         public bool IsInt => B == BT.Int1 || B == BT.Int2 || B == BT.Int4 || B == BT.Int8;
         public bool IsReal => B == BT.Real4 || B == BT.Real8;
         public bool IsCplx => B == BT.Cplx8 || B == BT.Cplx16;
         public bool IsNum => IsInt || IsReal || IsCplx;
         public bool IsLog => B == BT.Log1 || B == BT.Log2 || B == BT.Log4;
         public bool IsChar => B == BT.Char;
-        public override string ToString() => B == BT.Char ? "CHARACTER*" + Len : B.ToString();
+        public override string ToString() => B == BT.Char ? "CHARACTER*" + Len : B == BT.Deriv ? "TYPE(" + TypeName + ")" : B.ToString();
         public static readonly Ty Int = new(BT.Int4), Real = new(BT.Real4), Dbl = new(BT.Real8),
             Log = new(BT.Log4), Cplx = new(BT.Cplx8), DCplx = new(BT.Cplx16), None = new(BT.None);
         public static Ty Chr(int n) => new(BT.Char, n);
@@ -51,6 +54,19 @@ namespace SpFortran.Compiler
         public bool HasSub;       // substring present
         public Expr Lo, Hi;       // substring bounds (either may be null)
         public int AltReturn = -1; // *label actual argument (CALL S(*10))
+        public NameRef Next;      // component selection: P%X(1)%Y is P, then X(1), then Y
+    }
+
+    /// <summary>A derived type: TYPE name ... END TYPE.</summary>
+    public sealed class TypeDef
+    {
+        public string Name, File; public int Line;
+        public Unit Home;                       // the unit it was written in (for constants in the declarations)
+        public List<Sym> Comps = new();         // in order; T, Dims
+        public List<DataStmt> Defaults = new(); // default initial values
+        public bool Ready; public int Size;
+        public Dictionary<string, int> Offset = new();
+        public Dictionary<string, Const> Init = new();
     }
 
     public sealed class Unary : Expr

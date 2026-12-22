@@ -15,6 +15,8 @@ namespace SpFortran.Compiler
         public string C;
         public Ty T;
         public bool Ref;
+        public bool ArrView;   // a whole array component, as an FArr or FChars view
+        public string ArrRec; public int ArrOff, ArrSz, ArrN;   // ... and where it lives, for I/O
         public X(string c, Ty t, bool r = false) { C = c; T = t; Ref = r; }
     }
 
@@ -40,9 +42,11 @@ namespace SpFortran.Compiler
         readonly HashSet<string> funcNames = new();
         string curFile; int curLine;
 
-        public Emitter(List<Unit> units, string cls)
+        public Emitter(List<Unit> units, string cls, Dictionary<string, TypeDef> types = null)
         {
             this.units = units;
+            if (types != null) this.types = types;
+            Fold.DerivSize = TypeSize;
             this.cls = cls;
             foreach (var x in units)
             {
@@ -539,7 +543,7 @@ namespace SpFortran.Compiler
         {
             BT.Int1 => "sbyte", BT.Int2 => "short", BT.Int4 => "int", BT.Int8 => "long",
             BT.Real4 => "float", BT.Real8 => "double", BT.Cplx8 => "C8", BT.Cplx16 => "C16",
-            BT.Log1 or BT.Log2 or BT.Log4 => "bool", BT.Char => "FStr", _ => "int",
+            BT.Log1 or BT.Log2 or BT.Log4 => "bool", BT.Char => "FStr", BT.Deriv => "FRec", _ => "int",
         };
 
         string ArrType(Sym s) => s.T.IsChar ? "FChars" : "FArr<" + Cs(s.T) + ">";
@@ -637,7 +641,8 @@ namespace SpFortran.Compiler
                 if (x.Kind == "PROGRAM" && name == x.Name) continue;
                 var k = Kind(s);
                 string t = Cs(s.T);
-                switch (k)
+                if (s.T.IsDeriv) DerivDecl(x, s, name, k, m);
+                else switch (k)
                 {
                     case SK.Param:
                         {
@@ -1069,6 +1074,12 @@ namespace SpFortran.Compiler
         {
             var l = Lvalue(lhs);
             var r = Expr(rhs);
+            if (l.T.IsDeriv)
+            {
+                if (IsWholeDerivArray(lhs) || IsWholeDerivArray(rhs)) throw Err("assigning a whole array of derived type isn't supported; assign the elements");
+                return CopyRec(l, r);
+            }
+            if (r.T.IsDeriv) throw Err("can't assign " + r.T + " to " + l.T);
             if (l.T.IsChar)
             {
                 if (!r.T.IsChar) throw Err("can't assign a " + r.T + " value to CHARACTER");
@@ -1092,12 +1103,12 @@ namespace SpFortran.Compiler
                 if (s.IsParam) throw Err("can't assign to PARAMETER " + r.Name);
                 if (s.StmtFunc != null && r.Args != null) throw Err("can't assign to statement function " + r.Name);
             }
-            if (r.Args != null && (s == null || !s.IsArray) && !(u.Kind == "FUNCTION" && IsResultName(r.Name) && r.Args.Count == 0))
+            if (r.Next == null && r.Args != null && (s == null || !s.IsArray) && !(u.Kind == "FUNCTION" && IsResultName(r.Name) && r.Args.Count == 0))
             {
                 if (s == null || !s.T.IsChar || !r.HasSub) throw Err(r.Name + " isn't an array");
             }
             var x = Expr(e);
-            if (!x.Ref && !x.T.IsChar) throw Err("can't assign to this");
+            if (!x.Ref && !x.T.IsChar && !x.T.IsDeriv && !x.ArrView) throw Err("can't assign to this");
             return x;
         }
 
@@ -1201,6 +1212,21 @@ namespace SpFortran.Compiler
         {
             string what = "argument " + (i + 1) + " of " + callee;
             if (a is NameRef nr && nr.AltReturn >= 0) throw Err(what + " isn't an alternate return");
+            if (ds.T.IsDeriv)
+            {
+                var dx = Expr(a);
+                if (!dx.T.IsDeriv || dx.T.TypeName != ds.T.TypeName) throw Err(what + " should be TYPE(" + ds.T.TypeName + "), not " + dx.T);
+                return Strip(dx.C);
+            }
+            if (ds.IsArray && a is NameRef ca && ca.Next != null)
+            {
+                var cx = Expr(a);
+                if (cx.ArrView)
+                {
+                    if (cx.T.B != ds.T.B) throw Err(what + " should be a " + ds.T + " array, not " + cx.T);
+                    return cx.C;
+                }
+            }
             if (ds.IsArray)
             {
                 // whole array, or an element (the array from there on)

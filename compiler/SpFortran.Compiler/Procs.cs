@@ -75,6 +75,7 @@ namespace SpFortran.Compiler
                 }
                 return new Param { Cs = DelegateName(sig), Proc = sig.Key };
             }
+            if (s.T.IsDeriv) return new Param { Cs = "FRec", T = s.T, Arr = s.IsArray };
             if (s.IsArray) return new Param { Cs = ArrType(s), T = s.T, Arr = true };
             if (s.T.IsChar) return new Param { Cs = "FStr", T = s.T };
             return new Param { Cs = "ref " + Cs(s.T), T = s.T };
@@ -126,7 +127,7 @@ namespace SpFortran.Compiler
                     else
                     {
                         var x = Expr(a);
-                        sig.P.Add(x.T.IsChar ? new Param { Cs = "FStr", T = x.T } : new Param { Cs = "ref " + Cs(x.T), T = x.T });
+                        sig.P.Add(x.T.IsChar ? new Param { Cs = "FStr", T = x.T } : x.T.IsDeriv ? new Param { Cs = "FRec", T = x.T } : new Param { Cs = "ref " + Cs(x.T), T = x.T });
                     }
                 }
                 sig = MergeSig(key, sig);
