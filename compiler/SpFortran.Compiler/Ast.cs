@@ -200,6 +200,10 @@ namespace SpFortran.Compiler
         public Dictionary<int, string> Formats = new();
         public HashSet<int> AssignedLabels = new();
         public bool SaveAll;
+        /// <summary>RESULT(name) of a FUNCTION; null when the result variable is the function's own name.</summary>
+        public string Res;
+        public bool Recursive;
+        public string ResultName => Res ?? Name;
         public List<string> Externals = new();
         public Dictionary<string, List<string>> Namelists = new();
 

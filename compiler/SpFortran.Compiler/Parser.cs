@@ -153,11 +153,19 @@ namespace SpFortran.Compiler
                 StartUnit("BLOCKDATA", sc.C.Length > 9 ? sc.C.Substring(9) : "BLOCKDATA");
                 return true;
             }
+            int start = sc.P;
+            bool recursive = false;
+            if (sc.StartsWith("RECURSIVE") && (sc.Peek(9) == 'F' || sc.Peek(9) == 'S' || char.IsLetter(sc.Peek(9))))
+            {
+                sc.P += 9;
+                recursive = true;
+            }
             if (sc.StartsWith("SUBROUTINE") && char.IsLetter(sc.Peek(10)))
             {
-                sc.P = 10;
+                sc.P += 10;
                 string name = Ident();
                 StartUnit("SUBROUTINE", name);
+                u.Recursive = recursive;
                 DummyList();
                 return true;
             }
@@ -166,21 +174,22 @@ namespace SpFortran.Compiler
             bool typed = false;
             if (!sc.StartsWith("FUNCTION"))
             {
-                if (!TypeKeyword(out t)) { sc.P = save; return false; }
+                if (!TypeKeyword(out t)) { sc.P = start; return false; }
                 typed = true;
             }
             if (sc.StartsWith("FUNCTION") && char.IsLetter(sc.Peek(8)))
             {
                 sc.P += 8;
                 string name = Ident();
-                if (sc.Peek() != '(') { sc.P = save; return false; }
+                if (sc.Peek() != '(') { sc.P = start; return false; }
                 StartUnit("FUNCTION", name);
+                u.Recursive = recursive;
                 u.FuncTyped = typed;
                 u.FuncType = t;
                 DummyList();
                 return true;
             }
-            sc.P = save;
+            sc.P = start;
             return false;
         }
 
@@ -200,6 +209,16 @@ namespace SpFortran.Compiler
                 } while (AcceptOp(","));
             }
             Expect(")");
+            if (u.Kind == "FUNCTION" && sc.StartsWith("RESULT("))
+            {
+                sc.P += 6;
+                Expect("(");
+                string rn = Ident();
+                Expect(")");
+                if (rn == u.Name) throw Err("the RESULT name must differ from the function name");
+                u.Res = rn;
+                u.Get(rn);
+            }
             if (!sc.AtEnd) throw Err("unexpected text after the argument list");
         }
 

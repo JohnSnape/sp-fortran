@@ -239,12 +239,12 @@ namespace SpFortran.Compiler
                 return r.HasSub ? Substring(el, r) : el;
             }
             bool isResult = u.Kind == "FUNCTION" && IsResultName(r.Name) && (r.Args == null);
-            if (isResult && r.Name != u.Name)
+            if (isResult && r.Name != u.ResultName)
             {
                 // an ENTRY name in a function is the same result variable
-                var rs = u.Get(u.Name);
+                var rs = u.Get(u.ResultName);
                 rs.Used = true;
-                var rv = new X(u.Name, rs.T, !rs.T.IsChar);
+                var rv = new X(u.ResultName, rs.T, !rs.T.IsChar);
                 return r.HasSub ? Substring(rv, r) : rv;
             }
             if (r.Args != null && !isResult)
@@ -262,7 +262,7 @@ namespace SpFortran.Compiler
             return r.HasSub ? Substring(v, r) : v;
         }
 
-        bool IsResultName(string n) => n == u.Name || u.Entries.Any(e => e.Name == n);
+        bool IsResultName(string n) => n == u.ResultName || u.Entries.Any(e => e.Name == n);
 
         X Substring(X v, NameRef r)
         {

@@ -151,7 +151,7 @@ namespace SpFortran.Compiler
         {
             if (x.Kind == "FUNCTION")
             {
-                var fs = x.Get(x.Name);
+                var fs = x.Get(x.ResultName);
                 if (x.FuncTyped) { fs.T = x.FuncType; fs.Typed = true; }
             }
             foreach (var name in x.SymOrder.ToList())
@@ -169,7 +169,7 @@ namespace SpFortran.Compiler
                     else s.T = Ty.Chr(-1);
                 }
             }
-            if (x.Kind == "FUNCTION") x.FuncType = x.Syms[x.Name].T;
+            if (x.Kind == "FUNCTION") x.FuncType = x.Syms[x.ResultName].T;
             foreach (var name in x.SymOrder)
             {
                 var s = x.Syms[name];
@@ -444,7 +444,7 @@ namespace SpFortran.Compiler
             if (s.IsDummy) return SK.Dummy;
             if (s.Common != null) return SK.Common;
             if (s.Equiv >= 0) return SK.Equiv;
-            if (u.Kind == "FUNCTION" && s.Name == u.Name) return SK.FuncResult;
+            if (u.Kind == "FUNCTION" && s.Name == u.ResultName) return SK.FuncResult;
             if (s.Save || s.InData || u.SaveAll || Driver.SaveAll) return SK.Static;
             return SK.Local;
         }
@@ -546,7 +546,7 @@ namespace SpFortran.Compiler
                 var s = x.Syms[name];
                 if (s.StmtFunc != null || s.External || s.IsProcDummy || s.Intrinsic && !s.Used) continue;
                 if (x.Entries.Any(e => e.Name == name)) continue;
-                if (funcNames.Contains(name) && !s.IsDummy && !(x.Kind == "FUNCTION" && name == x.Name)) continue;
+                if (funcNames.Contains(name) && !s.IsDummy && !(x.Kind == "FUNCTION" && name == x.ResultName)) continue;
                 if (byName.ContainsKey(name) && name != x.Name && !s.IsDummy && !s.IsArray && !s.Used) continue;
                 if (x.Kind == "PROGRAM" && name == x.Name) continue;
                 var k = Kind(s);
@@ -934,7 +934,7 @@ namespace SpFortran.Compiler
 
         string Return()
         {
-            if (u.Kind == "FUNCTION") { u.Get(u.Name).Used = true; return "return " + u.Name + ";"; }
+            if (u.Kind == "FUNCTION") { u.Get(u.ResultName).Used = true; return "return " + u.ResultName + ";"; }
             return HasAlt(u) ? "return 0;" : "return;";
         }
 

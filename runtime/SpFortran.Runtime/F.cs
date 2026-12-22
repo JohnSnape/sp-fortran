@@ -45,6 +45,17 @@ namespace SpFortran.Runtime
                 t.Start();
             }
             int code = 0;
+            // a big stack so deep recursion works (the memory is only used when needed)
+            var th = new System.Threading.Thread(() => code = RunMain(main), 512 * 1024 * 1024);
+            th.Start();
+            th.Join();
+            Fio.CloseAll();
+            return code;
+        }
+
+        static int RunMain(Action main)
+        {
+            int code = 0;
             try { main(); }
             catch (FortranStop s) { code = s.ExitCode; }
             catch (FortranError e)
@@ -65,7 +76,6 @@ namespace SpFortran.Runtime
                 Console.Error.WriteLine("Integer divide by zero.");
                 code = 1;
             }
-            Fio.CloseAll();
             return code;
         }
 

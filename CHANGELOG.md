@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Recursion: `RECURSIVE FUNCTION F(N) RESULT(R)` and `RECURSIVE SUBROUTINE`. A function with a `RESULT` clause can call itself; the program runs on a thread with a 512 MB stack, so recursion 1,000,000 deep works.
 - NAMELIST: the `NAMELIST /group/ names` statement, and `READ` and `WRITE` with `(unit, group)` or `NML=group`. Output and input match libf2c; names are matched without regard to case.
 
 - Bit functions: `IAND`, `IOR`, `IEOR`, `NOT`, `ISHFT`, `ISHFTC`, `IBITS`, `IBSET`, `IBCLR` and `BTEST` (INTEGER and INTEGER*8).
