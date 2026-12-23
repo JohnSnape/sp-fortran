@@ -59,6 +59,12 @@ namespace SpFortran.Compiler
                         }
                         if (r.Args == null) return;
                         if (s != null && s.StmtFunc != null) return;
+                        if (r.Name == "SPREAD" && s == null && !byName.ContainsKey("SPREAD"))
+                        {
+                            var sp = SpreadInfo(r.Args);
+                            refs.Add(new AShape { Name = "the result of SPREAD", Count = sp.count, C = sp.c });
+                            return;
+                        }
                         if (r.Name == "RESHAPE" && s == null && !byName.ContainsKey("RESHAPE"))
                         {
                             int rc = ReshapeCount(r.Args);
@@ -359,6 +365,83 @@ namespace SpFortran.Compiler
             }
             if (c > int.MaxValue) throw Err("the result of RESHAPE is too big");
             return (int)c;
+        }
+
+        /// <summary>SPREAD(SOURCE, DIM, NCOPIES): SOURCE is a scalar or a whole array of one or two dimensions, DIM a constant.</summary>
+        (Sym s, int dim, List<string> ext, string nc, string count, int c) SpreadInfo(List<Expr> args)
+        {
+            if (args.Count != 3) throw Err("SPREAD takes SOURCE, DIM and NCOPIES");
+            var d = FoldExpr(args[1]);
+            if (d == null || !d.T.IsInt) throw Err("the DIM of SPREAD must be a constant");
+            Sym s = null;
+            var ext = new List<string>();
+            if (args[0] is NameRef r && r.Args == null && !r.HasSub && r.Next == null && u.Syms.TryGetValue(r.Name, out var ss) && ss.IsArray && !ss.IsParam)
+            {
+                s = ss;
+                if (s.Dims.Count > 2) throw Err("SPREAD needs a scalar or an array of one or two dimensions, but " + s.Name + " has " + s.Dims.Count);
+                for (int i = 0; i < s.Dims.Count; i++) ext.Add(ExtOf(s, i));
+            }
+            else
+            {
+                var rf = new List<AShape>();
+                ArrayRefs(args[0], rf);
+                if (rf.Count > 0)
+                {
+                    // an array expression (a constructor, A(1:3), 2 * V): taken as a vector
+                    foreach (var q in rf)
+                        if (q.S != null && q.S.Dims.Count != 1)
+                            throw Err("the SOURCE of SPREAD must be a scalar, a one- or two-dimensional whole array, or a vector expression (copy " + q.Name + " into an array first)");
+                    ext.Add(Shape(rf, out _));
+                }
+            }
+            if (d.I < 1 || d.I > ext.Count + 1) throw Err("the DIM of SPREAD must be from 1 to " + (ext.Count + 1) + ", not " + d.I);
+            string nc;
+            var save = elemIdx;
+            elemIdx = null;
+            try { nc = Strip(Conv(Expr(args[2]), Ty.Int)); }
+            finally { elemIdx = save; }
+            nc = int.TryParse(nc, out int nci) ? Math.Max(0, nci).ToString(CultureInfo.InvariantCulture) : "Math.Max(0, " + nc + ")";
+            int c = int.TryParse(nc, out int ncv) ? ncv : -1;
+            var parts = new List<string>();
+            foreach (var e in ext)
+                if (int.TryParse(e, out int ev)) c = c < 0 ? -1 : c * ev; else { c = -1; }
+            foreach (var e in ext) parts.Add(Paren(e));
+            parts.Add(Paren(nc));
+            string count = c >= 0 ? c.ToString(CultureInfo.InvariantCulture) : "(" + string.Join(" * ", parts) + ")";
+            return (s, (int)d.I, ext, nc, count, c);
+        }
+
+        X Spread(List<Expr> args)
+        {
+            if (elemIdx == null) throw Err("SPREAD can only be used where a whole array is: in an array assignment, in PRINT, or in SUM and the like");
+            var sp = SpreadInfo(args);
+            string src; Ty t;
+            if (sp.s == null && IsArrayExpr(args[0]))
+            {
+                var (a0, n0, t0) = ArrayOperand("SPREAD", args[0]);
+                if (n0 != sp.ext[0]) preBuf.Append("FOps.Conform(").Append(n0).Append(", ").Append(sp.ext[0]).Append("); ");
+                src = a0; t = t0;
+            }
+            else if (sp.s != null)
+            {
+                if (sp.s.T.IsChar || sp.s.T.IsDeriv) throw Err("SPREAD of " + sp.s.T + " arrays isn't supported");
+                sp.s.Used = true; src = sp.s.Name; t = sp.s.T;
+            }
+            else
+            {
+                var save = elemIdx;
+                elemIdx = null;
+                X x;
+                try { x = Expr(args[0]); }
+                finally { elemIdx = save; }
+                if (x.T.IsChar || x.T.IsDeriv) throw Err("SPREAD of " + x.T + " values isn't supported");
+                t = x.T;
+                src = "new " + Cs(t) + "[] { " + Strip(Conv(x, t)) + " }";
+            }
+            string tmp = Temp(Cs(t) + "[]", "__a");
+            preBuf.Append(tmp).Append(" = FOps.Spread<").Append(Cs(t)).Append(">(").Append(src).Append(", new int[] { ").Append(string.Join(", ", sp.ext))
+                  .Append(" }, ").Append(sp.dim.ToString(CultureInfo.InvariantCulture)).Append(", ").Append(sp.nc).Append("); ");
+            return new X(tmp + "[" + elemIdx + "]", t);
         }
 
         X Reshape(List<Expr> args)

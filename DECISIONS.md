@@ -290,3 +290,10 @@ the rest are engineering calls made during the spikes and can be revisited.
 - *(Claude's guess)* SOURCE may be any array expression (a whole array, a constructor, `Y * 2.0`, `TRANSPOSE(A)`), since it is worked out into a temporary array anyway. Too few elements without a PAD is a compile-time error when the compiler knows the size of SOURCE, otherwise a run-time error.
 - **Not supported:** `ORDER=` (the compiler has no keyword arguments in intrinsic calls; the error says "expected ')'"), CHARACTER and derived types, and a SHAPE given as a variable or array name.
 - **Not compared with f2c:** `tests\RESHAPE.f90` has a hand-checked output.
+
+## 2026-12-23: SPREAD
+
+- **User's call:** add SPREAD. *(Claude's guess)* Like MATMUL, TRANSPOSE and RESHAPE, the result is made into a temporary array before the statement. DIM has to be a constant because it decides how the elements are laid out, and the layout loop is written for the source's extents, which the compiler takes from the declaration: so a whole array of one or two dimensions works. NCOPIES can be a variable, since it only sets the length of the result (and is checked against the left side at run time then).
+- *(Claude's guess)* An array expression as SOURCE (`[5, 6]`, `A(1:3)`, `2 * V`) is treated as a vector of its element count. A section of a two-dimensional array isn't accepted, as its extents aren't tracked; copy it into an array.
+- **Not supported:** CHARACTER and derived types, a variable DIM, a SOURCE with more than two dimensions. Each gives a clear error.
+- **Not compared with f2c:** `tests\SPREAD.f90` has a hand-checked output.

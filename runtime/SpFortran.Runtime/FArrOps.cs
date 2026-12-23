@@ -74,6 +74,21 @@ namespace SpFortran.Runtime
             return r;
         }
 
+        /// <summary>SPREAD: ncopies copies of a (of extents ext; none for a single value) along a new dimension dim (counted from 1).</summary>
+        public static T[] Spread<T>(FArr<T> a, int[] ext, int dim, int ncopies) where T : unmanaged
+        {
+            int inner = 1, total = 1;
+            for (int i = 0; i < ext.Length; i++) { if (i < dim - 1) inner *= ext[i]; total *= ext[i]; }
+            var r = new T[total * ncopies];
+            if (total == 0 || ncopies == 0) return r;
+            int outer = total / inner;
+            for (int o = 0; o < outer; o++)
+                for (int c = 0; c < ncopies; c++)
+                    for (int i = 0; i < inner; i++)
+                        r[i + inner * (c + ncopies * o)] = a[i + inner * o];
+            return r;
+        }
+
         public static T Dot<T>(FArr<T> a, FArr<T> b, int n) where T : unmanaged, INumber<T>
         {
             T s = T.Zero;

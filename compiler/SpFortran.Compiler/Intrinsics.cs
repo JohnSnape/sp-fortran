@@ -137,6 +137,7 @@ namespace SpFortran.Compiler
                 case "MATMUL": return Matmul(args);
                 case "TRANSPOSE": return Transpose(args);
                 case "RESHAPE": return Reshape(args);
+                case "SPREAD": return Spread(args);
                 case "ALLOCATED": case "SIZE": case "LBOUND": case "UBOUND": return ArrayIntrinsic(name, args);
 
                 // ---- character ----
