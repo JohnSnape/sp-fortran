@@ -899,6 +899,8 @@ namespace SpFortran.Compiler
                         }
                         return;
                     }
+                case WhereBlock wb: WhereStmt(wb, lab); return;
+                case ForallBlock fb: ForallStmt(fb, lab); return;
                 case DoLoop d: preBuf.Clear(); DoLoopStmt(d, lab); if (preBuf.Length > 0) throw Err("an array expression in a DO's bounds isn't supported; work it out into a variable first"); return;
                 case DoWhile w:
                     {

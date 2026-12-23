@@ -259,6 +259,11 @@ namespace SpFortran.Compiler
                         if (ib.Else != null) foreach (var b in ib.Else) S(b);
                         break;
                     case DoLoop d: E(d.E1); E(d.E2); E(d.E3); foreach (var b in d.Body) S(b); break;
+                    case WhereBlock wb:
+                        foreach (var arm in wb.Arms) { E(arm.mask); foreach (var b in arm.body) S(b); }
+                        if (wb.Else != null) foreach (var b in wb.Else) S(b);
+                        break;
+                    case ForallBlock fb: foreach (var ix in fb.Idx) { E(ix.lo); E(ix.hi); E(ix.step); } E(fb.Mask); foreach (var b in fb.Body) S(b); break;
                     case DoWhile w: E(w.Cond); foreach (var b in w.Body) S(b); break;
                     case ArithIf ai: E(ai.X); break;
                     case ComputedGoto cg: E(cg.Index); break;

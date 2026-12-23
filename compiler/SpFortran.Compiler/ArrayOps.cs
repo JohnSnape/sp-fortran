@@ -212,51 +212,62 @@ namespace SpFortran.Compiler
             return new X(tmp + "[" + elemIdx + "]", t);
         }
 
-        /// <summary>A = expression, where A is a whole array or a section: a loop over the elements.</summary>
-        string ArrayAssign(NameRef lhs, Sym ls, Expr rhs)
+        /// <summary>Where a temporary array of elements of type t goes: the code that makes it, and the code of element idx.</summary>
+        void TempElems(Ty t, string n, string idx, out string make, out string elem)
+        {
+            if (t.IsDeriv)
+            {
+                int sz = TypeSize(t.TypeName);
+                string tmp = Temp("FRec", "__a");
+                make = tmp + " = FRec.New(" + n + " * " + sz + "); ";
+                elem = tmp + ".Sub(" + idx + " * " + sz + ")";
+            }
+            else if (t.IsChar)
+            {
+                string tmp = Temp("FChars", "__a");
+                make = tmp + " = FChars.New(" + n + ", " + t.Len + "); ";
+                elem = tmp + "[" + idx + "]";
+            }
+            else
+            {
+                string tmp = Temp(Cs(t) + "[]", "__a");
+                make = tmp + " = new " + Cs(t) + "[" + n + "]; ";
+                elem = tmp + "[" + idx + "]";
+            }
+        }
+
+        /// <summary>A = expression, where A is a whole array or a section: a loop over the elements
+        /// (under WHERE, only the elements where the mask is true).</summary>
+        string ArrayAssign(NameRef lhs, Sym ls, Expr rhs, Func<string, string> maskAt = null, AShape maskShape = null)
         {
             var refs = new List<AShape>();
             ArrayRefs(lhs, refs);
             int lhsCount = refs.Count;
             ArrayRefs(rhs, refs);
+            if (maskShape != null) refs.Add(maskShape);
             string n = Shape(refs, out string check);
             ls.Used = true;
             string k = Temp("int", "__k");
+            string Guard(string code) => maskAt == null ? code : "if (" + maskAt(k) + ") { " + code + " }";
             // A(2:5) = A(1:4): the right side is worked out in full before anything is stored
             bool alias = refs.Skip(lhsCount).Any(q => q.S == ls && (q.Sect || refs[0].Sect));
-            string body;
             var save = elemIdx;
             try
             {
                 if (alias)
                 {
-                    string tmp, elem, make;
-                    if (ls.T.IsDeriv)
-                    {
-                        int sz = TypeSize(ls.T.TypeName);
-                        tmp = Temp("FRec", "__a"); make = tmp + " = FRec.New(" + n + " * " + sz + "); ";
-                        elem = tmp + ".Sub(" + k + " * " + sz + ")";
-                    }
-                    else if (ls.T.IsChar)
-                    {
-                        tmp = Temp("FChars", "__a"); make = tmp + " = FChars.New(" + n + ", " + ls.T.Len + "); ";
-                        elem = tmp + "[" + k + "]";
-                    }
-                    else
-                    {
-                        tmp = Temp(Cs(ls.T) + "[]", "__a"); make = tmp + " = new " + Cs(ls.T) + "[" + n + "]; ";
-                        elem = tmp + "[" + k + "]";
-                    }
+                    TempElems(ls.T, n, k, out string make, out string elem);
                     elemIdx = k;
-                    string first = make + "for (" + k + " = 0; " + k + " < " + n + "; " + k + "++) { " + Assign(new RawExpr { Code = elem, T = ls.T, Ref = !ls.T.IsChar && !ls.T.IsDeriv }, rhs) + " } ";
-                    body = Assign(lhs, new RawExpr { Code = elem, T = ls.T });
-                    return check + first + "for (" + k + " = 0; " + k + " < " + n + "; " + k + "++) { " + body + " }";
+                    string first = make + "for (" + k + " = 0; " + k + " < " + n + "; " + k + "++) { "
+                        + Guard(Assign(new RawExpr { Code = elem, T = ls.T, Ref = !ls.T.IsChar && !ls.T.IsDeriv }, rhs)) + " } ";
+                    string back = Guard(Assign(lhs, new RawExpr { Code = elem, T = ls.T }));
+                    return check + first + "for (" + k + " = 0; " + k + " < " + n + "; " + k + "++) { " + back + " }";
                 }
                 elemIdx = k;
-                body = Assign(lhs, rhs);
+                string body = Guard(Assign(lhs, rhs));
+                return check + "for (" + k + " = 0; " + k + " < " + n + "; " + k + "++) { " + body + " }";
             }
             finally { elemIdx = save; }
-            return check + "for (" + k + " = 0; " + k + " < " + n + "; " + k + "++) { " + body + " }";
         }
 
         /// <summary>An array expression as a C# array (for SUM and the like): a plain array is used as it is,

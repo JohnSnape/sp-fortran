@@ -895,6 +895,105 @@ namespace SpFortran.Compiler
                 }
                 else sc.P = p0;
             }
+            // WHERE and FORALL (a name followed by ( ... ) and then = is an array assignment instead)
+            if ((sc.StartsWith("WHERE(") || sc.StartsWith("FORALL(")) && !(sc.C.Length > 0 && AssignAfterParen()))
+            {
+                bool where = sc.StartsWith("WHERE");
+                sc.P += where ? 6 : 7;
+                if (where)
+                {
+                    var mask = ParseExpr();
+                    Expect(")");
+                    var wb = Mark(new WhereBlock());
+                    var wbody = new List<Stmt>();
+                    wb.Arms.Add((mask, wbody));
+                    if (sc.AtEnd)
+                    {
+                        Add(wb, label);
+                        stack.Push((wb, cur));
+                        cur = wbody;
+                        return null;
+                    }
+                    var one = ParseExec(-1);
+                    if (one is not AssignStmt) throw Err("WHERE (...) can only be followed by an assignment");
+                    one.File = rs.File; one.Line = rs.Line;
+                    wbody.Add(one);
+                    wb.EndLine = rs.Line;
+                    return wb;
+                }
+                var fb = Mark(new ForallBlock());
+                for (; ; )
+                {
+                    int p1 = sc.P;
+                    var tk = sc.Next();
+                    if (tk.K == TK.Ident && sc.Peek() == '=' && sc.Peek(1) != '=')
+                    {
+                        sc.P++;
+                        var lo = ParseExpr();
+                        Expect(":");
+                        var hi = ParseExpr();
+                        Expr st = null;
+                        if (AcceptOp(":")) st = ParseExpr();
+                        var isy = u.Get(tk.S);
+                        if (!isy.Typed && !isy.IsParam) { isy.T = Ty.Int; isy.Typed = true; }   // an undeclared index is a default INTEGER, as in Fortran 2003
+                        fb.Idx.Add((tk.S, lo, hi, st));
+                    }
+                    else
+                    {
+                        sc.P = p1;
+                        if (fb.Idx.Count == 0) throw Err("FORALL needs an index: FORALL (I = 1:N)");
+                        fb.Mask = ParseExpr();
+                        break;
+                    }
+                    if (!AcceptOp(",")) break;
+                }
+                Expect(")");
+                if (sc.AtEnd)
+                {
+                    Add(fb, label);
+                    stack.Push((fb, cur));
+                    cur = fb.Body;
+                    return null;
+                }
+                var f1 = ParseExec(-1);
+                if (f1 is not AssignStmt) throw Err("FORALL (...) can only be followed by an assignment");
+                f1.File = rs.File; f1.Line = rs.Line;
+                fb.Body.Add(f1);
+                fb.EndLine = rs.Line;
+                return fb;
+            }
+            if (sc.StartsWith("ELSEWHERE") && (stack.Count > 0 && stack.Peek().frame is WhereBlock))
+            {
+                var wb = (WhereBlock)stack.Peek().frame;
+                if (wb.Else != null) throw Err("ELSEWHERE after the last ELSEWHERE");
+                sc.P += 9;
+                if (sc.Peek() == '(')
+                {
+                    sc.P++;
+                    var mask = ParseExpr();
+                    Expect(")");
+                    ExpectEnd();
+                    var body = new List<Stmt>();
+                    wb.Arms.Add((mask, body));
+                    cur = body;
+                }
+                else
+                {
+                    ExpectEnd();
+                    wb.Else = new List<Stmt>();
+                    cur = wb.Else;
+                }
+                return null;
+            }
+            if (IsKw("ENDWHERE") || IsKw("ENDFORALL"))
+            {
+                bool w = sc.StartsWith("ENDWHERE");
+                if (stack.Count == 0 || !(w ? stack.Peek().frame is WhereBlock : stack.Peek().frame is ForallBlock)) throw Err(w ? "END WHERE without WHERE" : "END FORALL without FORALL");
+                var f = stack.Peek().frame;
+                if (f is WhereBlock wk) wk.EndLine = rs.Line; else ((ForallBlock)f).EndLine = rs.Line;
+                cur = stack.Pop().outer;
+                return null;
+            }
             // IF
             if (sc.StartsWith("IF("))
             {
@@ -927,7 +1026,7 @@ namespace SpFortran.Compiler
                     }
                     if (sc.AtEnd) throw Err("nothing after IF (...)");
                     var then = ParseExec(-1);
-                    if (then == null || then is DoLoop || then is DoWhile || then is IfBlock || then is EndStmt)
+                    if (then == null || then is DoLoop || then is DoWhile || then is IfBlock || then is EndStmt || then is ForallBlock)
                         throw Err("this statement can't follow a logical IF");
                     then.File = rs.File; then.Line = rs.Line;
                     return Mark(new LogicalIf { Cond = cond, Then = then });
@@ -969,7 +1068,7 @@ namespace SpFortran.Compiler
             }
             if (IsKw("ENDDO"))
             {
-                if (stack.Count == 0 || stack.Peek().frame is IfBlock) throw Err("END DO without DO");
+                if (stack.Count == 0 || stack.Peek().frame is not (DoLoop or DoWhile)) throw Err("END DO without DO");
                 var f = stack.Peek().frame;
                 if (label > 0)
                 {
@@ -1265,6 +1364,15 @@ namespace SpFortran.Compiler
                 if (sc.StartsWith(k)) return FileOp(k);
             }
             throw Err("can't understand this statement");
+        }
+
+        /// <summary>The text is NAME( ... ) followed by = : an assignment to an array called WHERE or FORALL.</summary>
+        bool AssignAfterParen()
+        {
+            int open = sc.C.IndexOf('(', sc.P);
+            int close = open < 0 ? -1 : sc.Match(open);
+            if (close < 0) return false;
+            return close + 1 < sc.C.Length && sc.C[close + 1] == '=' && !(close + 2 < sc.C.Length && sc.C[close + 2] == '=');
         }
 
         IfBlock TopIf(string what)

@@ -126,6 +126,21 @@ namespace SpFortran.Compiler
         /// <summary>SELECT CASE is built as an IF block whose conditions compare SelExpr.</summary>
         public bool IsSelect; public Expr SelExpr;
     }
+    /// <summary>WHERE (mask) ... ELSEWHERE (mask) ... ELSEWHERE ... END WHERE; the one-line WHERE (mask) a = b has one arm.</summary>
+    public sealed class WhereBlock : Stmt
+    {
+        public List<(Expr mask, List<Stmt> body)> Arms = new();
+        public List<Stmt> Else;
+        public int EndLine;
+    }
+    /// <summary>FORALL (i = lo:hi[:step], ..., mask) ... END FORALL; the one-line FORALL has one statement.</summary>
+    public sealed class ForallBlock : Stmt
+    {
+        public List<(string name, Expr lo, Expr hi, Expr step)> Idx = new();
+        public Expr Mask;
+        public List<Stmt> Body = new();
+        public int EndLine;
+    }
     public sealed class DoLoop : Stmt
     {
         public string Var;
