@@ -59,6 +59,12 @@ namespace SpFortran.Compiler
                         }
                         if (r.Args == null) return;
                         if (s != null && s.StmtFunc != null) return;
+                        if (r.Name == "RESHAPE" && s == null && !byName.ContainsKey("RESHAPE"))
+                        {
+                            int rc = ReshapeCount(r.Args);
+                            refs.Add(new AShape { Name = "the result of RESHAPE", Count = rc.ToString(CultureInfo.InvariantCulture), C = rc });
+                            return;
+                        }
                         if (r.Name == "TRANSPOSE" && s == null && !byName.ContainsKey("TRANSPOSE"))
                         {
                             var (_, n1, n2) = TransposeOperand(r.Args);
@@ -335,6 +341,43 @@ namespace SpFortran.Compiler
             if (int.TryParse(f, out int fi) && int.TryParse(g, out int gi)) { c = fi * gi; count = c.ToString(CultureInfo.InvariantCulture); }
             else count = n == null ? g : m == null ? f : "(" + f + " * " + g + ")";
             return (a, b, (count, c, n, null, k, kb, m, null));
+        }
+
+        /// <summary>The number of elements RESHAPE(SOURCE, SHAPE [, PAD]) makes: SHAPE must be a list of constants.</summary>
+        int ReshapeCount(List<Expr> args)
+        {
+            if (args.Count == 4) throw Err("RESHAPE with ORDER= isn't supported");
+            if (args.Count < 2 || args.Count > 3) throw Err("RESHAPE takes SOURCE, SHAPE and optionally PAD");
+            if (args[1] is not ArrayCtor sh || sh.Items.Count == 0) throw Err("the SHAPE of RESHAPE must be a list of constants such as [2, 3]");
+            long c = 1;
+            foreach (var it in sh.Items)
+            {
+                var k = FoldExpr(it);
+                if (k == null || !k.T.IsInt) throw Err("the SHAPE of RESHAPE must be a list of constants such as [2, 3]");
+                if (k.I < 0) throw Err("the SHAPE of RESHAPE can't have a negative size");
+                c *= k.I;
+            }
+            if (c > int.MaxValue) throw Err("the result of RESHAPE is too big");
+            return (int)c;
+        }
+
+        X Reshape(List<Expr> args)
+        {
+            if (elemIdx == null) throw Err("RESHAPE can only be used where a whole array is: in an array assignment, in PRINT, or in SUM and the like");
+            int c = ReshapeCount(args);
+            var (arr, n, t) = ArrayOperand("RESHAPE", args[0]);
+            string pad = "default", padn = "0";
+            if (args.Count == 3)
+            {
+                var (pa, pn, pt) = ArrayOperand("RESHAPE", args[2]);
+                if (pt.B != t.B) throw Err("the PAD of RESHAPE must have the same type as SOURCE");
+                pad = pa; padn = pn;
+            }
+            else if (int.TryParse(n, out int ni) && ni < c) throw Err("RESHAPE: SOURCE has " + ni + " elements but the result needs " + c + " (give a PAD)");
+            string tmp = Temp(Cs(t) + "[]", "__a");
+            preBuf.Append(tmp).Append(" = FOps.Reshape<").Append(Cs(t)).Append(">(").Append(arr).Append(", ").Append(n).Append(", ").Append(c.ToString(CultureInfo.InvariantCulture))
+                  .Append(", ").Append(pad).Append(", ").Append(padn).Append("); ");
+            return new X(tmp + "[" + elemIdx + "]", t);
         }
 
         (Sym a, string n1, string n2) TransposeOperand(List<Expr> args)

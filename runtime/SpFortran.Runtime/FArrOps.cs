@@ -65,6 +65,15 @@ namespace SpFortran.Runtime
             return r;
         }
 
+        /// <summary>RESHAPE: the first c elements of a (n of them), then elements of pad (pn of them, used over again) if a has fewer than c.</summary>
+        public static T[] Reshape<T>(FArr<T> a, int n, int c, FArr<T> pad, int pn) where T : unmanaged
+        {
+            if (n < c && pn == 0) throw new FortranError("RESHAPE: the source has " + n + " elements but the result needs " + c + " (give a PAD)");
+            var r = new T[c];
+            for (int i = 0; i < c; i++) r[i] = i < n ? a[i] : pad[(i - n) % pn];
+            return r;
+        }
+
         public static T Dot<T>(FArr<T> a, FArr<T> b, int n) where T : unmanaged, INumber<T>
         {
             T s = T.Zero;

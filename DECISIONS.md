@@ -283,3 +283,10 @@ the rest are engineering calls made during the spikes and can be revisited.
 - *(Claude's guess)* The argument must be a whole two-dimensional array. A section or expression would need its own shape, which the compiler doesn't track (arrays are compared by element count), so it gets a clear error asking for a copy into an array first. That also means `MATMUL(TRANSPOSE(A), B)` isn't accepted yet; assign the transpose to an array.
 - **Known gap:** because shapes are compared by element count, assigning a 2 by 3 `TRANSPOSE` result to a 2 by 3 array is not refused though Fortran would. The same is true of every array assignment here.
 - **Not compared with f2c** (it has no TRANSPOSE): `tests\TRANSP.f90` has a hand-checked output.
+
+## 2026-12-23: RESHAPE
+
+- **User's call:** add RESHAPE. *(Claude's guess)* The compiler holds an array expression as a flat run of elements and compares arrays by count only, so RESHAPE is a copy of the first N elements of SOURCE (then PAD, used over again) into a temporary array of N = the product of SHAPE. The shape given doesn't change anything else, which is why SHAPE has to be constants: the count must be known when the statement is compiled so it can be checked against the left side.
+- *(Claude's guess)* SOURCE may be any array expression (a whole array, a constructor, `Y * 2.0`, `TRANSPOSE(A)`), since it is worked out into a temporary array anyway. Too few elements without a PAD is a compile-time error when the compiler knows the size of SOURCE, otherwise a run-time error.
+- **Not supported:** `ORDER=` (the compiler has no keyword arguments in intrinsic calls; the error says "expected ')'"), CHARACTER and derived types, and a SHAPE given as a variable or array name.
+- **Not compared with f2c:** `tests\RESHAPE.f90` has a hand-checked output.
