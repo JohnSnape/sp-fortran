@@ -134,6 +134,7 @@ namespace SpFortran.Compiler
 
                 // ---- arrays ----
                 case "SUM": case "PRODUCT": case "MAXVAL": case "MINVAL": case "COUNT": case "ANY": case "ALL": case "DOT_PRODUCT": return Reduction(name, args);
+                case "MATMUL": return Matmul(args);
                 case "ALLOCATED": case "SIZE": case "LBOUND": case "UBOUND": return ArrayIntrinsic(name, args);
 
                 // ---- character ----

@@ -59,6 +59,12 @@ namespace SpFortran.Compiler
                         }
                         if (r.Args == null) return;
                         if (s != null && s.StmtFunc != null) return;
+                        if (r.Name == "MATMUL" && s == null && !byName.ContainsKey("MATMUL"))
+                        {
+                            var (_, _, ext) = MatmulOperands(r.Args);
+                            refs.Add(new AShape { Name = "the result of MATMUL", Count = ext.count, C = ext.c });
+                            return;
+                        }
                         if (NotElemental.Contains(r.Name) && !byName.ContainsKey(r.Name)) return;
                         if (byName.TryGetValue(r.Name, out var cu) && cu.Kind == "FUNCTION") return;
                         foreach (var a in r.Args) ArrayRefs(a, refs);
@@ -295,6 +301,44 @@ namespace SpFortran.Compiler
             preBuf.Append(check).Append(tmp).Append(" = new ").Append(Cs(x.T)).Append('[').Append(n).Append("]; for (").Append(k).Append(" = 0; ").Append(k)
                   .Append(" < ").Append(n).Append("; ").Append(k).Append("++) ").Append(tmp).Append('[').Append(k).Append("] = ").Append(Strip(x.C)).Append("; ");
             return (tmp, n, x.T);
+        }
+
+        /// <summary>The two arrays of MATMUL(A, B) and the size of the result (A is n by k or k, B is k by m or k).</summary>
+        (Sym a, Sym b, (string count, int c, string n1, string n2, string k1, string k2, string m1, string m2) ext) MatmulOperands(List<Expr> args)
+        {
+            if (args.Count != 2) throw Err("MATMUL takes 2 arguments");
+            Sym[] op = new Sym[2];
+            for (int i = 0; i < 2; i++)
+            {
+                if (args[i] is not NameRef r || r.Args != null || r.HasSub || r.Next != null || !u.Syms.TryGetValue(r.Name, out var s) || !s.IsArray || s.IsParam)
+                    throw Err("the arguments of MATMUL must be whole arrays (copy a section or an expression into an array first)");
+                if (s.Dims.Count > 2) throw Err("MATMUL needs arrays of one or two dimensions, but " + s.Name + " has " + s.Dims.Count);
+                if (!s.T.IsNum || s.T.IsCplx) throw Err("MATMUL needs numeric arrays (not COMPLEX)");
+                op[i] = s;
+            }
+            Sym a = op[0], b = op[1];
+            if (a.T.B != b.T.B) throw Err("MATMUL needs two arrays of the same type, but " + a.Name + " is " + a.T + " and " + b.Name + " is " + b.T);
+            if (a.Dims.Count == 1 && b.Dims.Count == 1) throw Err("MATMUL needs at least one array with two dimensions (use DOT_PRODUCT for two vectors)");
+            string n = a.Dims.Count == 2 ? ExtOf(a, 0) : null, k = a.Dims.Count == 2 ? ExtOf(a, 1) : ExtOf(a, 0);
+            string kb = ExtOf(b, 0), m = b.Dims.Count == 2 ? ExtOf(b, 1) : null;
+            if (int.TryParse(k, out int ki) && int.TryParse(kb, out int kbi) && ki != kbi)
+                throw Err("MATMUL: " + a.Name + " has " + ki + " columns but " + b.Name + " has " + kbi + " rows");
+            string count; int c = -1;
+            string f = n ?? "1", g = m ?? "1";
+            if (int.TryParse(f, out int fi) && int.TryParse(g, out int gi)) { c = fi * gi; count = c.ToString(CultureInfo.InvariantCulture); }
+            else count = n == null ? g : m == null ? f : "(" + f + " * " + g + ")";
+            return (a, b, (count, c, n, null, k, kb, m, null));
+        }
+
+        X Matmul(List<Expr> args)
+        {
+            if (elemIdx == null) throw Err("MATMUL can only be used where a whole array is: in an array assignment, in PRINT, or in SUM and the like");
+            var (a, b, e) = MatmulOperands(args);
+            a.Used = true; b.Used = true;
+            string tmp = Temp(Cs(a.T) + "[]", "__a");
+            preBuf.Append(tmp).Append(" = FOps.Matmul<").Append(Cs(a.T)).Append(">(").Append(a.Name).Append(", ").Append(e.n1 ?? "-1").Append(", ").Append(e.k1)
+                  .Append(", ").Append(b.Name).Append(", ").Append(e.k2).Append(", ").Append(e.m1 ?? "-1").Append("); ");
+            return new X(tmp + "[" + elemIdx + "]", a.T);
         }
 
         X Reduction(string name, List<Expr> args)

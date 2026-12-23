@@ -269,3 +269,10 @@ the rest are engineering calls made during the spikes and can be revisited.
 - **An array called `WHERE` or `FORALL`** still works: `WHERE(1) = 5` is an assignment because a `=` follows the closing parenthesis.
 - **Not supported:** anything but assignments inside `WHERE` and `FORALL` (a nested `WHERE`, `FORALL`, `PRINT` or `CALL` gets a clear error), and either as the statement of a logical `IF` (use a block `IF`).
 - **Not compared with f2c** (it has neither): `tests\WHEREALL.f90` has a hand-checked output.
+
+## 2026-12-22: MATMUL
+
+- **User's call:** add MATMUL. *(Claude's guess)* The result is worked out into a temporary array before the statement, the way an array constructor is, so `X = MATMUL(X, X)` is safe and the rest of the expression sees an ordinary array of the right size. It is a plain triple loop in the runtime (`FOps.Matmul`), written with .NET generic math like the reductions, not a call to an optimized library. A program that needs speed on big matrices should use a library.
+- *(Claude's guess)* The arguments must be whole arrays of one or two dimensions, not sections or expressions, and both of the same type (no silent conversion; the error says which is which). That keeps the sizes known from the declarations, so a mismatch such as a 2 by 3 matrix times a 2 by 3 matrix is a compile-time error where the sizes are constants. The result is held as a flat array and compared with the left side by its element count, not by its two extents, as every other array expression is.
+- **Not supported:** COMPLEX and LOGICAL MATMUL, sections and expressions as arguments, and the other array functions (`TRANSPOSE`, `RESHAPE`, `SPREAD`...). Fortran has them, and each can be added the same way.
+- **Not compared with f2c** (it has no MATMUL): `tests\MATMUL.f90` has a hand-checked output.

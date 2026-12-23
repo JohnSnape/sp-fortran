@@ -38,6 +38,23 @@ namespace SpFortran.Runtime
             return s;
         }
 
+        /// <summary>MATMUL(A, B): A is n by k (n = -1 if A is a vector of k), B is k by m (m = -1 if B is a vector of k).
+        /// The result has n*m elements (n or m taken as 1 for a vector).</summary>
+        public static T[] Matmul<T>(FArr<T> a, int n, int ka, FArr<T> b, int kb, int m) where T : unmanaged, INumber<T>
+        {
+            if (ka != kb) throw new FortranError("MATMUL: the arrays don't fit (" + ka + " columns and " + kb + " rows)");
+            int rn = n < 0 ? 1 : n, rm = m < 0 ? 1 : m;
+            var r = new T[rn * rm];
+            for (int j = 0; j < rm; j++)
+                for (int i = 0; i < rn; i++)
+                {
+                    T s = T.Zero;
+                    for (int p = 0; p < ka; p++) s += a[i + p * rn] * b[p + j * ka];
+                    r[i + j * rn] = s;
+                }
+            return r;
+        }
+
         public static T Dot<T>(FArr<T> a, FArr<T> b, int n) where T : unmanaged, INumber<T>
         {
             T s = T.Zero;
