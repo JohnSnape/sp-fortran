@@ -59,6 +59,13 @@ namespace SpFortran.Compiler
                         }
                         if (r.Args == null) return;
                         if (s != null && s.StmtFunc != null) return;
+                        if (r.Name == "TRANSPOSE" && s == null && !byName.ContainsKey("TRANSPOSE"))
+                        {
+                            var (_, n1, n2) = TransposeOperand(r.Args);
+                            int c1 = int.TryParse(n1, out int i1) && int.TryParse(n2, out int i2) ? i1 * i2 : -1;
+                            refs.Add(new AShape { Name = "the result of TRANSPOSE", Count = c1 >= 0 ? c1.ToString(CultureInfo.InvariantCulture) : "(" + n1 + " * " + n2 + ")", C = c1 });
+                            return;
+                        }
                         if (r.Name == "MATMUL" && s == null && !byName.ContainsKey("MATMUL"))
                         {
                             var (_, _, ext) = MatmulOperands(r.Args);
@@ -328,6 +335,26 @@ namespace SpFortran.Compiler
             if (int.TryParse(f, out int fi) && int.TryParse(g, out int gi)) { c = fi * gi; count = c.ToString(CultureInfo.InvariantCulture); }
             else count = n == null ? g : m == null ? f : "(" + f + " * " + g + ")";
             return (a, b, (count, c, n, null, k, kb, m, null));
+        }
+
+        (Sym a, string n1, string n2) TransposeOperand(List<Expr> args)
+        {
+            if (args.Count != 1) throw Err("TRANSPOSE takes 1 argument");
+            if (args[0] is not NameRef r || r.Args != null || r.HasSub || r.Next != null || !u.Syms.TryGetValue(r.Name, out var s) || !s.IsArray || s.IsParam)
+                throw Err("the argument of TRANSPOSE must be a whole array (copy a section or an expression into an array first)");
+            if (s.Dims.Count != 2) throw Err("TRANSPOSE needs a two-dimensional array, but " + s.Name + " has " + s.Dims.Count + " dimension" + (s.Dims.Count == 1 ? "" : "s"));
+            if (s.T.IsChar || s.T.IsDeriv) throw Err("TRANSPOSE of " + s.T + " arrays isn't supported");
+            return (s, ExtOf(s, 0), ExtOf(s, 1));
+        }
+
+        X Transpose(List<Expr> args)
+        {
+            if (elemIdx == null) throw Err("TRANSPOSE can only be used where a whole array is: in an array assignment, in PRINT, or in SUM and the like");
+            var (a, n1, n2) = TransposeOperand(args);
+            a.Used = true;
+            string tmp = Temp(Cs(a.T) + "[]", "__a");
+            preBuf.Append(tmp).Append(" = FOps.Transpose<").Append(Cs(a.T)).Append(">(").Append(a.Name).Append(", ").Append(n1).Append(", ").Append(n2).Append("); ");
+            return new X(tmp + "[" + elemIdx + "]", a.T);
         }
 
         X Matmul(List<Expr> args)

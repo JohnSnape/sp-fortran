@@ -276,3 +276,10 @@ the rest are engineering calls made during the spikes and can be revisited.
 - *(Claude's guess)* The arguments must be whole arrays of one or two dimensions, not sections or expressions, and both of the same type (no silent conversion; the error says which is which). That keeps the sizes known from the declarations, so a mismatch such as a 2 by 3 matrix times a 2 by 3 matrix is a compile-time error where the sizes are constants. The result is held as a flat array and compared with the left side by its element count, not by its two extents, as every other array expression is.
 - **Not supported:** COMPLEX and LOGICAL MATMUL, sections and expressions as arguments, and the other array functions (`TRANSPOSE`, `RESHAPE`, `SPREAD`...). Fortran has them, and each can be added the same way.
 - **Not compared with f2c** (it has no MATMUL): `tests\MATMUL.f90` has a hand-checked output.
+
+## 2026-12-22: TRANSPOSE
+
+- **User's call:** add TRANSPOSE. *(Claude's guess)* Built the same way as MATMUL: the transposed array is made into a temporary array before the statement and the expression reads element K of it, so `X = TRANSPOSE(X)` is safe. It works on any numeric or LOGICAL type (COMPLEX too, as nothing is added up), not only the types MATMUL takes.
+- *(Claude's guess)* The argument must be a whole two-dimensional array. A section or expression would need its own shape, which the compiler doesn't track (arrays are compared by element count), so it gets a clear error asking for a copy into an array first. That also means `MATMUL(TRANSPOSE(A), B)` isn't accepted yet; assign the transpose to an array.
+- **Known gap:** because shapes are compared by element count, assigning a 2 by 3 `TRANSPOSE` result to a 2 by 3 array is not refused though Fortran would. The same is true of every array assignment here.
+- **Not compared with f2c** (it has no TRANSPOSE): `tests\TRANSP.f90` has a hand-checked output.

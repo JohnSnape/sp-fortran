@@ -55,6 +55,16 @@ namespace SpFortran.Runtime
             return r;
         }
 
+        /// <summary>TRANSPOSE of an n by m array: an m by n array.</summary>
+        public static T[] Transpose<T>(FArr<T> a, int n, int m) where T : unmanaged
+        {
+            var r = new T[n * m];
+            for (int j = 0; j < m; j++)
+                for (int i = 0; i < n; i++)
+                    r[j + i * m] = a[i + j * n];
+            return r;
+        }
+
         public static T Dot<T>(FArr<T> a, FArr<T> b, int n) where T : unmanaged, INumber<T>
         {
             T s = T.Zero;
