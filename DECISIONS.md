@@ -311,3 +311,8 @@ the rest are engineering calls made during the spikes and can be revisited.
 - *(Claude's guess)* FIELD is either an array of the MASK's size or one value (the usual way to write it). A single value is passed as a one-element array and a size of -1 tells the runtime to use it everywhere.
 - **Not supported:** CHARACTER and derived types, and a scalar MASK.
 - **Not compared with f2c:** `tests\UNPACK.f90` has a hand-checked output.
+
+## 2026-12-24: CSHIFT
+
+- **User's call:** add CSHIFT. *(Claude's guess)* Built like the other array functions: a temporary array made before the statement by a runtime call. It takes a named array of any rank, or a vector expression, so the result has the same size as the argument and the compiler can check it against the left side. DIM is a constant and SHIFT is a single value, because there are no keyword arguments yet and an array of shifts would need a different loop. A shift larger than the length wraps round (`CSHIFT(V, 7)` on five elements is `CSHIFT(V, 2)`).
+- **Not compared with f2c:** `tests\CSHIFT.f90` has a hand-checked output.

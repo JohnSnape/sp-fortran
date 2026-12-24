@@ -59,6 +59,12 @@ namespace SpFortran.Compiler
                         }
                         if (r.Args == null) return;
                         if (s != null && s.StmtFunc != null) return;
+                        if (r.Name == "CSHIFT" && s == null && !byName.ContainsKey("CSHIFT"))
+                        {
+                            var ci = CshiftInfo(r.Args);
+                            refs.Add(new AShape { Name = "the result of CSHIFT", Count = ci.count, C = ci.c });
+                            return;
+                        }
                         if (r.Name == "UNPACK" && s == null && !byName.ContainsKey("UNPACK"))
                         {
                             // the result has the shape of the MASK
@@ -519,6 +525,66 @@ namespace SpFortran.Compiler
             string tmp = Temp(Cs(t) + "[]", "__a");
             preBuf.Append(tmp).Append(" = FOps.Spread<").Append(Cs(t)).Append(">(").Append(src).Append(", new int[] { ").Append(string.Join(", ", sp.ext))
                   .Append(" }, ").Append(sp.dim.ToString(CultureInfo.InvariantCulture)).Append(", ").Append(sp.nc).Append("); ");
+            return new X(tmp + "[" + elemIdx + "]", t);
+        }
+
+        /// <summary>CSHIFT(ARRAY, SHIFT [, DIM]): ARRAY is a named array (any rank) or a vector expression, SHIFT a scalar, DIM a constant.</summary>
+        (Sym s, List<string> ext, int dim, string count, int c) CshiftInfo(List<Expr> args)
+        {
+            if (args.Count < 2 || args.Count > 3) throw Err("CSHIFT takes ARRAY, SHIFT and optionally DIM");
+            var ext = new List<string>();
+            Sym s = null;
+            if (args[0] is NameRef r && r.Args == null && !r.HasSub && r.Next == null && u.Syms.TryGetValue(r.Name, out var ss) && ss.IsArray && !ss.IsParam)
+            {
+                s = ss;
+                if (s.T.IsChar || s.T.IsDeriv) throw Err("CSHIFT of " + s.T + " arrays isn't supported");
+                for (int i = 0; i < s.Dims.Count; i++) ext.Add(ExtOf(s, i));
+            }
+            else
+            {
+                var rf = new List<AShape>();
+                ArrayRefs(args[0], rf);
+                if (rf.Count == 0) throw Err("the ARRAY of CSHIFT must be an array");
+                foreach (var q in rf)
+                    if (q.S != null && q.S.Dims.Count != 1)
+                        throw Err("the ARRAY of CSHIFT must be a whole array or a vector expression (copy " + q.Name + " into an array first)");
+                ext.Add(Shape(rf, out _));
+            }
+            int dim = 1;
+            if (args.Count == 3)
+            {
+                var d = FoldExpr(args[2]);
+                if (d == null || !d.T.IsInt) throw Err("the DIM of CSHIFT must be a constant");
+                dim = (int)d.I;
+            }
+            if (dim < 1 || dim > ext.Count) throw Err("the DIM of CSHIFT must be from 1 to " + ext.Count + ", not " + dim);
+            int c = 1;
+            foreach (var e in ext) { if (int.TryParse(e, out int ev) && c >= 0) c *= ev; else c = -1; }
+            string count = c >= 0 ? c.ToString(CultureInfo.InvariantCulture) : "(" + string.Join(" * ", ext.ConvertAll(Paren)) + ")";
+            return (s, ext, dim, count, c);
+        }
+
+        X Cshift(List<Expr> args)
+        {
+            if (elemIdx == null) throw Err("CSHIFT can only be used where a whole array is: in an array assignment, in PRINT, or in SUM and the like");
+            var ci = CshiftInfo(args);
+            string src; Ty t;
+            if (ci.s != null) { ci.s.Used = true; src = ci.s.Name; t = ci.s.T; }
+            else
+            {
+                var (a0, n0, t0) = ArrayOperand("CSHIFT", args[0]);
+                if (t0.IsChar || t0.IsDeriv) throw Err("CSHIFT of " + t0 + " arrays isn't supported");
+                src = a0; t = t0;
+            }
+            if (IsArrayExpr(args[1])) throw Err("the SHIFT of CSHIFT must be a single value (an array of shifts isn't supported)");
+            string sh;
+            var save = elemIdx;
+            elemIdx = null;
+            try { sh = Strip(Conv(Expr(args[1]), Ty.Int)); }
+            finally { elemIdx = save; }
+            string tmp = Temp(Cs(t) + "[]", "__a");
+            preBuf.Append(tmp).Append(" = FOps.Cshift<").Append(Cs(t)).Append(">(").Append(src).Append(", new int[] { ").Append(string.Join(", ", ci.ext))
+                  .Append(" }, ").Append(ci.dim.ToString(CultureInfo.InvariantCulture)).Append(", ").Append(sh).Append("); ");
             return new X(tmp + "[" + elemIdx + "]", t);
         }
 
