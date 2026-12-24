@@ -89,6 +89,21 @@ namespace SpFortran.Runtime
             return r;
         }
 
+        /// <summary>PACK: the elements of a (n of them) where mask (mn of them) is true, one after the other;
+        /// with a vector (vn elements, or -1 for none) the result is as long as the vector and ends with its elements.</summary>
+        public static T[] Pack<T>(FArr<T> a, int n, FArr<bool> mask, int mn, FArr<T> vec, int vn) where T : unmanaged
+        {
+            Conform(n, mn);
+            int cnt = 0;
+            for (int i = 0; i < n; i++) if (mask[i]) cnt++;
+            if (vn >= 0 && vn < cnt) throw new FortranError("PACK: the VECTOR has " + vn + " elements but the MASK selects " + cnt);
+            var r = new T[vn >= 0 ? vn : cnt];
+            for (int i = cnt; i < r.Length; i++) r[i] = vec[i];
+            int k = 0;
+            for (int i = 0; i < n; i++) if (mask[i]) r[k++] = a[i];
+            return r;
+        }
+
         public static T Dot<T>(FArr<T> a, FArr<T> b, int n) where T : unmanaged, INumber<T>
         {
             T s = T.Zero;

@@ -138,6 +138,7 @@ namespace SpFortran.Compiler
                 case "TRANSPOSE": return Transpose(args);
                 case "RESHAPE": return Reshape(args);
                 case "SPREAD": return Spread(args);
+                case "PACK": return Pack(args);
                 case "ALLOCATED": case "SIZE": case "LBOUND": case "UBOUND": return ArrayIntrinsic(name, args);
 
                 // ---- character ----

@@ -297,3 +297,10 @@ the rest are engineering calls made during the spikes and can be revisited.
 - *(Claude's guess)* An array expression as SOURCE (`[5, 6]`, `A(1:3)`, `2 * V`) is treated as a vector of its element count. A section of a two-dimensional array isn't accepted, as its extents aren't tracked; copy it into an array.
 - **Not supported:** CHARACTER and derived types, a variable DIM, a SOURCE with more than two dimensions. Each gives a clear error.
 - **Not compared with f2c:** `tests\SPREAD.f90` has a hand-checked output.
+
+## 2026-12-23: PACK
+
+- **User's call:** add PACK. *(Claude's guess)* Every earlier array function has a result size the compiler knows when it writes the statement. PACK doesn't: it depends on how many mask elements are true. So the size of the result is kept in a variable (`__pn`), filled in when the temporary array is made, and the statement's loop and size check read the variable. That is the only array function so far whose size is checked only at run time (the message names both sizes), and the only one that the compiler can't check against the left side's declaration.
+- *(Claude's guess)* ARRAY and MASK are worked out into temporary arrays the same way SUM's argument is, so both can be expressions (`PACK(X, X > 1.0)`), and a two-dimensional ARRAY and MASK are taken in storage order, as Fortran says. A MASK that is a single value (`PACK(A, .TRUE.)`) isn't supported.
+- **Not supported:** CHARACTER and derived types, a scalar MASK, and `SIZE(PACK(...))`, as SIZE takes only a named array here.
+- **Not compared with f2c:** `tests\PACK.f90` has a hand-checked output.

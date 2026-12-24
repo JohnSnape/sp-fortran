@@ -59,6 +59,14 @@ namespace SpFortran.Compiler
                         }
                         if (r.Args == null) return;
                         if (s != null && s.StmtFunc != null) return;
+                        if (r.Name == "PACK" && s == null && !byName.ContainsKey("PACK"))
+                        {
+                            // the size of the result is only known when the statement runs: it is kept in a variable that PACK fills in
+                            if (r.Args.Count < 2 || r.Args.Count > 3) throw Err("PACK takes ARRAY, MASK and optionally VECTOR");
+                            string pn = PackN(r.Args);
+                            refs.Add(new AShape { Name = "the result of PACK", Count = pn });
+                            return;
+                        }
                         if (r.Name == "SPREAD" && s == null && !byName.ContainsKey("SPREAD"))
                         {
                             var sp = SpreadInfo(r.Args);
@@ -365,6 +373,36 @@ namespace SpFortran.Compiler
             }
             if (c > int.MaxValue) throw Err("the result of RESHAPE is too big");
             return (int)c;
+        }
+
+        readonly Dictionary<List<Expr>, string> packSize = new();
+
+        /// <summary>The variable that holds the size of a PACK result (made again if the unit is written a second time and the variable is gone).</summary>
+        string PackN(List<Expr> args)
+        {
+            if (packSize.TryGetValue(args, out var n) && temps.Contains("int " + n + " = default;")) return n;
+            return packSize[args] = Temp("int", "__pn");
+        }
+
+        X Pack(List<Expr> args)
+        {
+            if (elemIdx == null) throw Err("PACK can only be used where a whole array is: in an array assignment, in PRINT, or in SUM and the like");
+            if (args.Count < 2 || args.Count > 3) throw Err("PACK takes ARRAY, MASK and optionally VECTOR");
+            string pn = PackN(args);
+            var (arr, n, t) = ArrayOperand("PACK", args[0]);
+            var (ma, mn, mt) = ArrayOperand("PACK", args[1]);
+            if (!mt.IsLog || Cs(mt) != "bool") throw Err("the MASK of PACK must be a LOGICAL array");
+            string vec = "default", vn = "-1";
+            if (args.Count == 3)
+            {
+                var (va, vcount, vt) = ArrayOperand("PACK", args[2]);
+                if (vt.B != t.B) throw Err("the VECTOR of PACK must have the same type as ARRAY");
+                vec = va; vn = vcount;
+            }
+            string tmp = Temp(Cs(t) + "[]", "__a");
+            preBuf.Append(tmp).Append(" = FOps.Pack<").Append(Cs(t)).Append(">(").Append(arr).Append(", ").Append(n).Append(", ").Append(ma).Append(", ").Append(mn)
+                  .Append(", ").Append(vec).Append(", ").Append(vn).Append("); ").Append(pn).Append(" = ").Append(tmp).Append(".Length; ");
+            return new X(tmp + "[" + elemIdx + "]", t);
         }
 
         /// <summary>SPREAD(SOURCE, DIM, NCOPIES): SOURCE is a scalar or a whole array of one or two dimensions, DIM a constant.</summary>
