@@ -59,6 +59,16 @@ namespace SpFortran.Compiler
                         }
                         if (r.Args == null) return;
                         if (s != null && s.StmtFunc != null) return;
+                        if (r.Name == "UNPACK" && s == null && !byName.ContainsKey("UNPACK"))
+                        {
+                            // the result has the shape of the MASK
+                            if (r.Args.Count != 3) throw Err("UNPACK takes VECTOR, MASK and FIELD");
+                            var mr = new List<AShape>();
+                            ArrayRefs(r.Args[1], mr);
+                            if (mr.Count == 0) throw Err("the MASK of UNPACK must be a LOGICAL array");
+                            refs.Add(new AShape { Name = "the result of UNPACK", Count = Shape(mr, out _), C = mr[0].C });
+                            return;
+                        }
                         if (r.Name == "PACK" && s == null && !byName.ContainsKey("PACK"))
                         {
                             // the size of the result is only known when the statement runs: it is kept in a variable that PACK fills in
@@ -373,6 +383,36 @@ namespace SpFortran.Compiler
             }
             if (c > int.MaxValue) throw Err("the result of RESHAPE is too big");
             return (int)c;
+        }
+
+        X Unpack(List<Expr> args)
+        {
+            if (elemIdx == null) throw Err("UNPACK can only be used where a whole array is: in an array assignment, in PRINT, or in SUM and the like");
+            if (args.Count != 3) throw Err("UNPACK takes VECTOR, MASK and FIELD");
+            var (va, vn, t) = ArrayOperand("UNPACK", args[0]);
+            var (ma, mn, mt) = ArrayOperand("UNPACK", args[1]);
+            if (!mt.IsLog || Cs(mt) != "bool") throw Err("the MASK of UNPACK must be a LOGICAL array");
+            string fa, fn;
+            if (IsArrayExpr(args[2]))
+            {
+                var (a2, n2, t2) = ArrayOperand("UNPACK", args[2]);
+                if (t2.B != t.B) throw Err("the FIELD of UNPACK must have the same type as VECTOR");
+                fa = a2; fn = n2;
+            }
+            else
+            {
+                var save = elemIdx;
+                elemIdx = null;
+                X x;
+                try { x = Expr(args[2]); }
+                finally { elemIdx = save; }
+                if (x.T.IsChar || x.T.IsDeriv) throw Err("UNPACK of " + x.T + " values isn't supported");
+                fa = "new " + Cs(t) + "[] { " + Strip(Conv(x, t)) + " }"; fn = "-1";
+            }
+            string tmp = Temp(Cs(t) + "[]", "__a");
+            preBuf.Append(tmp).Append(" = FOps.Unpack<").Append(Cs(t)).Append(">(").Append(va).Append(", ").Append(vn).Append(", ").Append(ma).Append(", ").Append(mn)
+                  .Append(", ").Append(fa).Append(", ").Append(fn).Append("); ");
+            return new X(tmp + "[" + elemIdx + "]", t);
         }
 
         readonly Dictionary<List<Expr>, string> packSize = new();

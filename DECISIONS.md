@@ -304,3 +304,10 @@ the rest are engineering calls made during the spikes and can be revisited.
 - *(Claude's guess)* ARRAY and MASK are worked out into temporary arrays the same way SUM's argument is, so both can be expressions (`PACK(X, X > 1.0)`), and a two-dimensional ARRAY and MASK are taken in storage order, as Fortran says. A MASK that is a single value (`PACK(A, .TRUE.)`) isn't supported.
 - **Not supported:** CHARACTER and derived types, a scalar MASK, and `SIZE(PACK(...))`, as SIZE takes only a named array here.
 - **Not compared with f2c:** `tests\PACK.f90` has a hand-checked output.
+
+## 2026-12-23: UNPACK
+
+- **User's call:** add UNPACK. *(Claude's guess)* The reverse of PACK, built the same way: a temporary array the size of the MASK, made before the statement. Unlike PACK its size is the MASK's, which the compiler can work out, so the result is checked against the left side at compile time when the sizes are constants. Only the number of true mask elements against the length of VECTOR is a run-time check.
+- *(Claude's guess)* FIELD is either an array of the MASK's size or one value (the usual way to write it). A single value is passed as a one-element array and a size of -1 tells the runtime to use it everywhere.
+- **Not supported:** CHARACTER and derived types, and a scalar MASK.
+- **Not compared with f2c:** `tests\UNPACK.f90` has a hand-checked output.

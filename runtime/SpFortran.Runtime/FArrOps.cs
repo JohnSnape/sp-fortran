@@ -104,6 +104,25 @@ namespace SpFortran.Runtime
             return r;
         }
 
+        /// <summary>UNPACK: an array shaped like mask (mn elements): its true places take the elements of vec (vn of them) in turn, the others
+        /// the elements of field (fn of them, or one value for all when fn is -1).</summary>
+        public static T[] Unpack<T>(FArr<T> vec, int vn, FArr<bool> mask, int mn, FArr<T> field, int fn) where T : unmanaged
+        {
+            if (fn >= 0) Conform(mn, fn);
+            var r = new T[mn];
+            int k = 0;
+            for (int i = 0; i < mn; i++)
+            {
+                if (mask[i])
+                {
+                    if (k >= vn) throw new FortranError("UNPACK: the MASK selects more elements than the VECTOR has (" + vn + ")");
+                    r[i] = vec[k++];
+                }
+                else r[i] = fn < 0 ? field[0] : field[i];
+            }
+            return r;
+        }
+
         public static T Dot<T>(FArr<T> a, FArr<T> b, int n) where T : unmanaged, INumber<T>
         {
             T s = T.Zero;
