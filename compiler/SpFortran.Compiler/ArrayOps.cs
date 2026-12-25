@@ -21,6 +21,8 @@ namespace SpFortran.Compiler
             "SIZE", "LBOUND", "UBOUND", "ALLOCATED",
         };
 
+        static readonly HashSet<string> Reducers = new() { "SUM", "PRODUCT", "MAXVAL", "MINVAL", "COUNT", "ANY", "ALL" };
+
         /// <summary>An array in an expression: a whole array, a section of one, or an array constructor.</summary>
         sealed class AShape
         {
@@ -59,6 +61,25 @@ namespace SpFortran.Compiler
                         }
                         if (r.Args == null) return;
                         if (s != null && s.StmtFunc != null) return;
+                        if (Reducers.Contains(r.Name) && s == null && !byName.ContainsKey(r.Name))
+                        {
+                            var di = ReduceDimInfo(r.Name, r.Args);
+                            if (di != null) refs.Add(new AShape { Name = "the result of " + r.Name, Count = di.Value.count, C = di.Value.c });
+                            return;
+                        }
+                        if ((r.Name == "MAXLOC" || r.Name == "MINLOC") && s == null && !byName.ContainsKey(r.Name))
+                        {
+                            var li = LocInfo(r.Name, r.Args);
+                            if (!li.scalar) refs.Add(new AShape { Name = "the result of " + r.Name, Count = li.ext.Count.ToString(CultureInfo.InvariantCulture), C = li.ext.Count });
+                            return;
+                        }
+                        if (r.Name == "SHAPE" && s == null && !byName.ContainsKey("SHAPE"))
+                        {
+                            if (r.Args.Count != 1) throw Err("SHAPE takes 1 argument");
+                            int rk = ExtentsOf("SHAPE", r.Args[0]).Count;
+                            refs.Add(new AShape { Name = "the result of SHAPE", Count = rk.ToString(CultureInfo.InvariantCulture), C = rk });
+                            return;
+                        }
                         if ((r.Name == "CSHIFT" || r.Name == "EOSHIFT") && s == null && !byName.ContainsKey(r.Name))
                         {
                             var ci = CshiftInfo(r.Args, r.Name);
@@ -373,20 +394,50 @@ namespace SpFortran.Compiler
             return (a, b, (count, c, n, null, k, kb, m, null));
         }
 
-        /// <summary>The number of elements RESHAPE(SOURCE, SHAPE [, PAD]) makes: SHAPE must be a list of constants.</summary>
-        int ReshapeCount(List<Expr> args)
+        /// <summary>The extents RESHAPE(SOURCE, SHAPE [, PAD [, ORDER]]) makes: SHAPE must be a list of constants.</summary>
+        List<int> ReshapeShape(List<Expr> args)
         {
-            if (args.Count == 4) throw Err("RESHAPE with ORDER= isn't supported");
-            if (args.Count < 2 || args.Count > 3) throw Err("RESHAPE takes SOURCE, SHAPE and optionally PAD");
+            if (args.Count < 2 || args.Count > 4) throw Err("RESHAPE takes SOURCE, SHAPE and optionally PAD and ORDER");
             if (args[1] is not ArrayCtor sh || sh.Items.Count == 0) throw Err("the SHAPE of RESHAPE must be a list of constants such as [2, 3]");
-            long c = 1;
+            var l = new List<int>();
             foreach (var it in sh.Items)
             {
                 var k = FoldExpr(it);
                 if (k == null || !k.T.IsInt) throw Err("the SHAPE of RESHAPE must be a list of constants such as [2, 3]");
                 if (k.I < 0) throw Err("the SHAPE of RESHAPE can't have a negative size");
-                c *= k.I;
+                if (k.I > int.MaxValue) throw Err("the result of RESHAPE is too big");
+                l.Add((int)k.I);
             }
+            return l;
+        }
+
+        /// <summary>The ORDER of RESHAPE as a list of dimensions (from 1), or null if there is none.</summary>
+        List<int> ReshapeOrder(List<Expr> args, int rank)
+        {
+            if (args.Count < 4 || args[3] is DefaultArg) return null;
+            if (args[3] is not ArrayCtor oc) throw Err("the ORDER of RESHAPE must be a list of constants such as [2, 1]");
+            var l = new List<int>();
+            foreach (var it in oc.Items)
+            {
+                var k = FoldExpr(it);
+                if (k == null || !k.T.IsInt) throw Err("the ORDER of RESHAPE must be a list of constants such as [2, 1]");
+                l.Add((int)k.I);
+            }
+            var sorted = new List<int>(l);
+            sorted.Sort();
+            bool ok = sorted.Count == rank;
+            for (int i = 0; ok && i < rank; i++) if (sorted[i] != i + 1) ok = false;
+            if (!ok) throw Err("the ORDER of RESHAPE must use each of 1 to " + rank + " once (the SHAPE has " + rank + " dimension" + (rank == 1 ? "" : "s") + ")");
+            return l;
+        }
+
+        /// <summary>The number of elements RESHAPE makes.</summary>
+        int ReshapeCount(List<Expr> args)
+        {
+            var shape = ReshapeShape(args);
+            ReshapeOrder(args, shape.Count);
+            long c = 1;
+            foreach (int e in shape) c *= e;
             if (c > int.MaxValue) throw Err("the result of RESHAPE is too big");
             return (int)c;
         }
@@ -602,14 +653,14 @@ namespace SpFortran.Compiler
                 src = a0; t = t0;
             }
             if (IsArrayExpr(args[1])) throw Err("the SHIFT of EOSHIFT must be a single value (an array of shifts isn't supported)");
-            if (args.Count > 2 && IsArrayExpr(args[2])) throw Err("the BOUNDARY of EOSHIFT must be a single value (an array of boundary values isn't supported)");
+            if (args.Count > 2 && args[2] is not DefaultArg && IsArrayExpr(args[2])) throw Err("the BOUNDARY of EOSHIFT must be a single value (an array of boundary values isn't supported)");
             string sh, bd = "default";
             var save = elemIdx;
             elemIdx = null;
             try
             {
                 sh = Strip(Conv(Expr(args[1]), Ty.Int));
-                if (args.Count > 2) bd = Strip(Conv(Expr(args[2]), t));
+                if (args.Count > 2 && args[2] is not DefaultArg) bd = Strip(Conv(Expr(args[2]), t));
             }
             finally { elemIdx = save; }
             string tmp = Temp(Cs(t) + "[]", "__a");
@@ -624,7 +675,7 @@ namespace SpFortran.Compiler
             int c = ReshapeCount(args);
             var (arr, n, t) = ArrayOperand("RESHAPE", args[0]);
             string pad = "default", padn = "0";
-            if (args.Count == 3)
+            if (args.Count >= 3 && args[2] is not DefaultArg)
             {
                 var (pa, pn, pt) = ArrayOperand("RESHAPE", args[2]);
                 if (pt.B != t.B) throw Err("the PAD of RESHAPE must have the same type as SOURCE");
@@ -634,6 +685,11 @@ namespace SpFortran.Compiler
             string tmp = Temp(Cs(t) + "[]", "__a");
             preBuf.Append(tmp).Append(" = FOps.Reshape<").Append(Cs(t)).Append(">(").Append(arr).Append(", ").Append(n).Append(", ").Append(c.ToString(CultureInfo.InvariantCulture))
                   .Append(", ").Append(pad).Append(", ").Append(padn).Append("); ");
+            var shape = ReshapeShape(args);
+            var order = ReshapeOrder(args, shape.Count);
+            if (order != null && shape.Count > 1)
+                preBuf.Append(tmp).Append(" = FOps.Permute<").Append(Cs(t)).Append(">(").Append(tmp).Append(", new int[] { ").Append(string.Join(", ", shape))
+                      .Append(" }, new int[] { ").Append(string.Join(", ", order)).Append(" }); ");
             return new X(tmp + "[" + elemIdx + "]", t);
         }
 
@@ -668,8 +724,156 @@ namespace SpFortran.Compiler
             return new X(tmp + "[" + elemIdx + "]", a.T);
         }
 
+        /// <summary>The extents of the array an expression stands for: a named array's, or those of the first whole array of two or more dimensions in the expression, else a vector.</summary>
+        List<string> ExtentsOf(string fn, Expr e)
+        {
+            var l = new List<string>();
+            if (e is NameRef r && r.Args == null && !r.HasSub && r.Next == null && u.Syms.TryGetValue(r.Name, out var s) && s.IsArray && !s.IsParam)
+            {
+                for (int i = 0; i < s.Dims.Count; i++) l.Add(ExtOf(s, i));
+                return l;
+            }
+            var rf = new List<AShape>();
+            ArrayRefs(e, rf);
+            if (rf.Count == 0) throw Err(fn + " needs an array");
+            string cnt = Shape(rf, out _);
+            foreach (var q in rf)
+                if (q.S != null && !q.Sect && q.S.Dims.Count >= 2)
+                {
+                    for (int i = 0; i < q.S.Dims.Count; i++) l.Add(ExtOf(q.S, i));
+                    return l;
+                }
+            l.Add(cnt);
+            return l;
+        }
+
+        /// <summary>The arguments of SUM and the like in order: the array, DIM (or null) and MASK (or null). SUM(A, MASK) is told from SUM(A, DIM) by MASK being an array.</summary>
+        (Expr arr, Expr dim, Expr mask) ReduceArgs(string name, List<Expr> args)
+        {
+            bool lg = name is "COUNT" or "ANY" or "ALL";
+            if (args.Count == 0) throw Err(name + " needs an array");
+            if (args.Count > (lg ? 2 : 3)) throw Err(name + " takes " + (lg ? "MASK and optionally DIM" : "ARRAY and optionally DIM and MASK"));
+            Expr dim = args.Count > 1 && args[1] is not DefaultArg ? args[1] : null;
+            Expr mask = !lg && args.Count > 2 && args[2] is not DefaultArg ? args[2] : null;
+            if (!lg && args.Count == 2 && dim != null && IsArrayExpr(dim)) { mask = dim; dim = null; }
+            return (args[0], dim, mask);
+        }
+
+        int ConstDim(string fn, Expr d, int rank)
+        {
+            var k = FoldExpr(d);
+            if (k == null || !k.T.IsInt) throw Err("the DIM of " + fn + " must be a constant");
+            if (k.I < 1 || k.I > rank) throw Err("the DIM of " + fn + " must be from 1 to " + rank + ", not " + k.I);
+            return (int)k.I;
+        }
+
+        /// <summary>For SUM(A, DIM) and the like on an array of two or more dimensions (the result is an array): its extents, DIM and the size of the result. Null if the result is one number.</summary>
+        (List<string> ext, int dim, string count, int c)? ReduceDimInfo(string name, List<Expr> args)
+        {
+            var (arr, dimE, _) = ReduceArgs(name, args);
+            if (dimE == null) return null;
+            var ext = ExtentsOf(name, arr);
+            int dim = ConstDim(name, dimE, ext.Count);
+            if (ext.Count == 1) return null;
+            int c = 1;
+            var parts = new List<string>();
+            for (int i = 0; i < ext.Count; i++)
+            {
+                if (i == dim - 1) continue;
+                if (int.TryParse(ext[i], out int ev) && c >= 0) c *= ev; else c = -1;
+                parts.Add(Paren(ext[i]));
+            }
+            return (ext, dim, c >= 0 ? c.ToString(CultureInfo.InvariantCulture) : "(" + string.Join(" * ", parts) + ")", c);
+        }
+
+        X ReductionDim(string name, List<Expr> args, (List<string> ext, int dim, string count, int c) di)
+        {
+            if (elemIdx == null) throw Err(name + " with DIM= gives an array, so it can only be used where a whole array is: in an array assignment, in PRINT, or in SUM and the like");
+            var (arr, _, maskE) = ReduceArgs(name, args);
+            var (a, n, t) = ArrayOperand(name, arr);
+            string ex = "new int[] { " + string.Join(", ", di.ext) + " }";
+            string dm = di.dim.ToString(CultureInfo.InvariantCulture);
+            if (name is "COUNT" or "ANY" or "ALL")
+            {
+                if (!t.IsLog || Cs(t) != "bool") throw Err(name + " needs a LOGICAL array");
+                bool cnt = name == "COUNT";
+                string tl = Temp(cnt ? "int[]" : "bool[]", "__a");
+                preBuf.Append(tl).Append(" = ").Append(cnt ? "FOps.CountDim(" + a + ", " + ex + ", " + dm + ")" : "FOps.AnyAllDim(" + a + ", " + ex + ", " + dm + ", " + (name == "ALL" ? "true" : "false") + ")").Append("; ");
+                return new X(tl + "[" + elemIdx + "]", cnt ? Ty.Int : Ty.Log);
+            }
+            if (!t.IsNum || t.IsCplx) throw Err(name + " needs a numeric array (not COMPLEX)");
+            string ma = "default", mn = "-1";
+            if (maskE != null)
+            {
+                var (m1, mn1, mt) = ArrayOperand(name, maskE);
+                if (!mt.IsLog || Cs(mt) != "bool") throw Err("the MASK of " + name + " must be a LOGICAL array");
+                ma = m1; mn = mn1;
+            }
+            int op = name == "SUM" ? 0 : name == "PRODUCT" ? 1 : name == "MAXVAL" ? 2 : 3;
+            string tmp = Temp(Cs(t) + "[]", "__a");
+            preBuf.Append(tmp).Append(" = FOps.ReduceDim<").Append(Cs(t)).Append(">(").Append(a).Append(", ").Append(ex).Append(", ").Append(dm).Append(", ")
+                  .Append(op.ToString(CultureInfo.InvariantCulture)).Append(", ").Append(ma).Append(", ").Append(mn).Append("); ");
+            return new X(tmp + "[" + elemIdx + "]", t);
+        }
+
+        (List<string> ext, Expr arr, Expr mask, bool scalar) LocInfo(string name, List<Expr> args)
+        {
+            var (arr, dimE, maskE) = ReduceArgs(name, args);
+            var ext = ExtentsOf(name, arr);
+            bool scalar = false;
+            if (dimE != null)
+            {
+                ConstDim(name, dimE, ext.Count);
+                if (ext.Count > 1) throw Err(name + " with DIM= on an array of more than one dimension isn't supported");
+                scalar = true;
+            }
+            return (ext, arr, maskE, scalar);
+        }
+
+        /// <summary>MAXLOC and MINLOC: with DIM (a vector) the position as one number, otherwise a vector with one subscript per dimension.</summary>
+        X Loc(string name, List<Expr> args)
+        {
+            var li = LocInfo(name, args);
+            var (a, n, t) = ArrayOperand(name, li.arr);
+            if (!t.IsNum || t.IsCplx) throw Err(name + " needs a numeric array (not COMPLEX)");
+            string ma = "default", mn = "-1";
+            if (li.mask != null)
+            {
+                var (m1, mn1, mt) = ArrayOperand(name, li.mask);
+                if (!mt.IsLog || Cs(mt) != "bool") throw Err("the MASK of " + name + " must be a LOGICAL array");
+                ma = m1; mn = mn1;
+            }
+            string call = "FOps.Loc<" + Cs(t) + ">(" + a + ", new int[] { " + string.Join(", ", li.ext) + " }, " + ma + ", " + mn + ", " + (name == "MAXLOC" ? "true" : "false") + ")";
+            if (li.scalar)
+            {
+                if (elemIdx == null) return new X(call + "[0]", Ty.Int);
+                string tv = Temp("int");
+                preBuf.Append(tv).Append(" = ").Append(call).Append("[0]; ");
+                return new X(tv, Ty.Int);
+            }
+            if (elemIdx == null) throw Err(name + " without DIM gives an array of positions: use " + name + "(A, 1) for the position of a vector as one number, or assign it to an array");
+            string tmp = Temp("int[]", "__a");
+            preBuf.Append(tmp).Append(" = ").Append(call).Append("; ");
+            return new X(tmp + "[" + elemIdx + "]", Ty.Int);
+        }
+
+        X ShapeFn(List<Expr> args)
+        {
+            if (elemIdx == null) throw Err("SHAPE gives an array, so it can only be used where a whole array is: in an array assignment, in PRINT, or in SUM and the like");
+            if (args.Count != 1) throw Err("SHAPE takes 1 argument");
+            var ex = ExtentsOf("SHAPE", args[0]);
+            string tmp = Temp("int[]", "__a");
+            preBuf.Append(tmp).Append(" = new int[] { ").Append(string.Join(", ", ex)).Append(" }; ");
+            return new X(tmp + "[" + elemIdx + "]", Ty.Int);
+        }
+
         X Reduction(string name, List<Expr> args)
         {
+            if (name != "DOT_PRODUCT")
+            {
+                var di = ReduceDimInfo(name, args);
+                if (di != null) return ReductionDim(name, args, di.Value);
+            }
             var saved = elemIdx;
             var x = Reduction1(name, args);
             if (saved == null) return x;
@@ -682,9 +886,9 @@ namespace SpFortran.Compiler
         X Reduction1(string name, List<Expr> args)
         {
             if (args.Count == 0) throw Err(name + " needs an array");
-            if (args.Count > (name == "DOT_PRODUCT" ? 2 : 1)) throw Err(name + " with DIM= or MASK= isn't supported");
             if (name == "DOT_PRODUCT")
             {
+                if (args.Count > 2) throw Err("DOT_PRODUCT takes 2 arguments");
                 if (args.Count != 2) throw Err("DOT_PRODUCT takes 2 arguments");
                 var (a1, n1, t1) = ArrayOperand(name, args[0]);
                 var (a2, n2, t2) = ArrayOperand(name, args[1]);
@@ -692,7 +896,9 @@ namespace SpFortran.Compiler
                 if (n1 != n2) preBuf.Append("FOps.Conform(").Append(n1).Append(", ").Append(n2).Append("); ");
                 return new X("FOps.Dot<" + Cs(t1) + ">(" + a1 + ", " + a2 + ", " + n1 + ")", t1);
             }
-            var (arr, n, t) = ArrayOperand(name, args[0]);
+            var (arrE, dimE, maskE) = ReduceArgs(name, args);
+            if (dimE != null) ConstDim(name, dimE, ExtentsOf(name, arrE).Count);
+            var (arr, n, t) = ArrayOperand(name, arrE);
             switch (name)
             {
                 case "COUNT": case "ANY": case "ALL":
@@ -704,6 +910,13 @@ namespace SpFortran.Compiler
                 default:
                     if (!t.IsNum || t.IsCplx) throw Err(name + " needs a numeric array (not COMPLEX)");
                     string f = name == "SUM" ? "Sum" : name == "PRODUCT" ? "Product" : name == "MAXVAL" ? "MaxVal" : "MinVal";
+                    if (maskE != null)
+                    {
+                        var (ma, mn, mt) = ArrayOperand(name, maskE);
+                        if (!mt.IsLog || Cs(mt) != "bool") throw Err("the MASK of " + name + " must be a LOGICAL array");
+                        if (mn != n) preBuf.Append("FOps.Conform(").Append(n).Append(", ").Append(mn).Append("); ");
+                        return new X("FOps." + f + "M<" + Cs(t) + ">(" + arr + ", " + ma + ", " + n + ")", t);
+                    }
                     return new X("FOps." + f + "<" + Cs(t) + ">(" + arr + ", " + n + ")", t);
             }
         }

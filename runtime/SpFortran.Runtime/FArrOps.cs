@@ -171,6 +171,134 @@ namespace SpFortran.Runtime
             return s;
         }
 
+        // ---- reductions with MASK= and DIM=, MAXLOC, MINLOC, and RESHAPE with ORDER=
+
+        public static T SumM<T>(FArr<T> a, FArr<bool> m, int n) where T : unmanaged, INumber<T>
+        {
+            T s = T.Zero;
+            for (int i = 0; i < n; i++) if (m[i]) s += a[i];
+            return s;
+        }
+
+        public static T ProductM<T>(FArr<T> a, FArr<bool> m, int n) where T : unmanaged, INumber<T>
+        {
+            T s = T.One;
+            for (int i = 0; i < n; i++) if (m[i]) s *= a[i];
+            return s;
+        }
+
+        public static T MaxValM<T>(FArr<T> a, FArr<bool> m, int n) where T : unmanaged, INumber<T>, IMinMaxValue<T>
+        {
+            T s = T.MinValue;
+            for (int i = 0; i < n; i++) if (m[i] && a[i] > s) s = a[i];
+            return s;
+        }
+
+        public static T MinValM<T>(FArr<T> a, FArr<bool> m, int n) where T : unmanaged, INumber<T>, IMinMaxValue<T>
+        {
+            T s = T.MaxValue;
+            for (int i = 0; i < n; i++) if (m[i] && a[i] < s) s = a[i];
+            return s;
+        }
+
+        static void DimSizes(int[] ext, int dim, out int inner, out int len, out int outer)
+        {
+            inner = 1; outer = 1; len = ext[dim - 1];
+            for (int i = 0; i < ext.Length; i++) { if (i < dim - 1) inner *= ext[i]; else if (i > dim - 1) outer *= ext[i]; }
+        }
+
+        /// <summary>SUM (op 0), PRODUCT (1), MAXVAL (2) or MINVAL (3) along dimension dim of an array of extents ext (mn is -1 when there is no mask).</summary>
+        public static T[] ReduceDim<T>(FArr<T> a, int[] ext, int dim, int op, FArr<bool> mask, int mn) where T : unmanaged, INumber<T>, IMinMaxValue<T>
+        {
+            DimSizes(ext, dim, out int inner, out int len, out int outer);
+            if (mn >= 0) Conform(inner * len * outer, mn);
+            var r = new T[inner * outer];
+            for (int o = 0; o < outer; o++)
+                for (int i = 0; i < inner; i++)
+                {
+                    T s = op == 0 ? T.Zero : op == 1 ? T.One : op == 2 ? T.MinValue : T.MaxValue;
+                    for (int j = 0; j < len; j++)
+                    {
+                        int k = i + inner * (j + len * o);
+                        if (mn >= 0 && !mask[k]) continue;
+                        T v = a[k];
+                        if (op == 0) s += v; else if (op == 1) s *= v; else if (op == 2) { if (v > s) s = v; } else if (v < s) s = v;
+                    }
+                    r[i + inner * o] = s;
+                }
+            return r;
+        }
+
+        public static int[] CountDim(FArr<bool> a, int[] ext, int dim)
+        {
+            DimSizes(ext, dim, out int inner, out int len, out int outer);
+            var r = new int[inner * outer];
+            for (int o = 0; o < outer; o++)
+                for (int i = 0; i < inner; i++)
+                    for (int j = 0; j < len; j++) if (a[i + inner * (j + len * o)]) r[i + inner * o]++;
+            return r;
+        }
+
+        public static bool[] AnyAllDim(FArr<bool> a, int[] ext, int dim, bool all)
+        {
+            DimSizes(ext, dim, out int inner, out int len, out int outer);
+            var r = new bool[inner * outer];
+            for (int o = 0; o < outer; o++)
+                for (int i = 0; i < inner; i++)
+                {
+                    bool v = all;
+                    for (int j = 0; j < len; j++)
+                    {
+                        bool x = a[i + inner * (j + len * o)];
+                        if (all) { if (!x) { v = false; break; } } else if (x) { v = true; break; }
+                    }
+                    r[i + inner * o] = v;
+                }
+            return r;
+        }
+
+        /// <summary>MAXLOC or MINLOC: the subscripts (from 1) of the first largest or smallest element where the mask is true (mn is -1 for no mask); all 0 if there is none.</summary>
+        public static int[] Loc<T>(FArr<T> a, int[] ext, FArr<bool> mask, int mn, bool max) where T : unmanaged, INumber<T>
+        {
+            int n = 1;
+            foreach (int e in ext) n *= e;
+            if (mn >= 0) Conform(n, mn);
+            int best = -1;
+            for (int i = 0; i < n; i++)
+            {
+                if (mn >= 0 && !mask[i]) continue;
+                if (best < 0 || (max ? a[i] > a[best] : a[i] < a[best])) best = i;
+            }
+            var r = new int[ext.Length];
+            if (best >= 0)
+                for (int d = 0; d < ext.Length; d++) { r[d] = best % ext[d] + 1; best /= ext[d]; }
+            return r;
+        }
+
+        /// <summary>The elements of src (taken in the order RESHAPE's ORDER= gives: order[0] is the dimension that changes fastest) put in their places in an array of extents shape.</summary>
+        public static T[] Permute<T>(T[] src, int[] shape, int[] order) where T : unmanaged
+        {
+            int rank = shape.Length;
+            var stride = new int[rank];
+            int st = 1;
+            for (int d = 0; d < rank; d++) { stride[d] = st; st *= shape[d]; }
+            var r = new T[src.Length];
+            var sub = new int[rank];
+            for (int k = 0; k < src.Length; k++)
+            {
+                int idx = 0;
+                for (int d = 0; d < rank; d++) idx += sub[d] * stride[d];
+                r[idx] = src[k];
+                for (int j = 0; j < rank; j++)
+                {
+                    int d = order[j] - 1;
+                    if (++sub[d] < shape[d]) break;
+                    sub[d] = 0;
+                }
+            }
+            return r;
+        }
+
         public static int Count(FArr<bool> a, int n)
         {
             int c = 0;

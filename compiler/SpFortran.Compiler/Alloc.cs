@@ -113,6 +113,31 @@ namespace SpFortran.Compiler
                 if (dc == null || dc.I < 1 || dc.I > si.Ranges.Count) throw Err("SIZE of a section needs a constant dimension from 1 to " + si.Ranges.Count);
                 return new X(si.Ranges[(int)dc.I - 1].ext, Ty.Int);
             }
+            if (name == "SIZE" && args.Count >= 1 && args[0] is not DefaultArg
+                && !(args[0] is NameRef an && u.Syms.TryGetValue(an.Name, out var asym) && asym.IsArray) && IsArrayExpr(args[0]))
+            {
+                // SIZE of an array expression (A + B, PACK(...), MATMUL(...))
+                if (args.Count == 2 && args[1] is not DefaultArg && ConstDim("SIZE", args[1], ExtentsOf("SIZE", args[0]).Count) != 1 && ExtentsOf("SIZE", args[0]).Count == 1)
+                    throw Err("SIZE of an expression with DIM= isn't supported unless it is a vector");
+                if (args[0] is NameRef pk && pk.Name == "PACK" && pk.Args != null && !u.Syms.ContainsKey("PACK"))
+                {
+                    // the size of PACK's result is known without making it: that of the VECTOR, or the number of true places in the MASK
+                    if (pk.Args.Count == 3) return new X(ArrayOperand("PACK", pk.Args[2]).n, Ty.Int);
+                    if (pk.Args.Count == 2) { var (pm, pn, _) = ArrayOperand("PACK", pk.Args[1]); return new X("FOps.Count(" + pm + ", " + pn + ")", Ty.Int); }
+                }
+                var rf = new List<AShape>();
+                ArrayRefs(args[0], rf);
+                string cnt = Shape(rf, out string chk);
+                if (cnt.Contains("__pn")) throw Err("SIZE of an expression that contains PACK isn't supported (put the PACK in an array first)");
+                if (args.Count == 2 && args[1] is not DefaultArg)
+                {
+                    var ex = ExtentsOf("SIZE", args[0]);
+                    int dd = ConstDim("SIZE", args[1], ex.Count);
+                    if (ex.Count > 1) { preBuf.Append(chk); return new X(ex[dd - 1], Ty.Int); }
+                }
+                preBuf.Append(chk);
+                return new X(cnt, Ty.Int);
+            }
             var s = ArraySym(name, args);
             switch (name)
             {

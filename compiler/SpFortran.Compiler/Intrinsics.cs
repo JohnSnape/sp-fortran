@@ -140,6 +140,19 @@ namespace SpFortran.Compiler
                 case "SPREAD": return Spread(args);
                 case "CSHIFT": return Cshift(args);
                 case "EOSHIFT": return Eoshift(args);
+                case "MAXLOC": case "MINLOC": return Loc(name, args);
+                case "SHAPE": return ShapeFn(args);
+                case "MERGE":
+                    {
+                        N(3);
+                        var ta = A(0); var fa = A(1); var ma = A(2);
+                        if (!ma.T.IsLog || Cs(ma.T) != "bool") throw Err("the MASK of MERGE must be LOGICAL");
+                        Ty mt;
+                        if (ta.T.IsNum && fa.T.IsNum) mt = Fold.Arith(ta.T, fa.T);
+                        else if (ta.T.IsLog && fa.T.IsLog && Cs(ta.T) == Cs(fa.T)) mt = ta.T;
+                        else throw Err("MERGE needs two numbers or two LOGICAL values (CHARACTER and derived types aren't supported)");
+                        return new X("(" + Strip(ma.C) + " ? " + Paren(Conv(ta, mt)) + " : " + Paren(Conv(fa, mt)) + ")", mt);
+                    }
                 case "PACK": return Pack(args);
                 case "UNPACK": return Unpack(args);
                 case "ALLOCATED": case "SIZE": case "LBOUND": case "UBOUND": return ArrayIntrinsic(name, args);

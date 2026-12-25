@@ -78,6 +78,12 @@ namespace SpFortran.Compiler
     /// <summary>[a, b, c] or (/ a, b, c /).</summary>
     public sealed class ArrayCtor : Expr { public List<Expr> Items = new(); }
 
+    /// <summary>An argument written NAME=value (only for the array functions; the parser puts them in order and this is gone).</summary>
+    public sealed class KwArg : Expr { public string Name; public Expr Value; }
+
+    /// <summary>An argument that was left out, between two that were given (the parser fills the gap when keywords skip an argument).</summary>
+    public sealed class DefaultArg : Expr { }
+
     public sealed class Unary : Expr
     {
         public string Op;   // "-", "+", "NOT"

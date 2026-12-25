@@ -321,3 +321,11 @@ the rest are engineering calls made during the spikes and can be revisited.
 
 - **User's call:** add EOSHIFT. *(Claude's guess)* Shares the argument checking of CSHIFT and differs only in the runtime loop: places shifted in from outside get the boundary value, which is the zero of the type when left out. BOUNDARY must be one value; DIM is the fourth argument and so can only be written after BOUNDARY (no keyword arguments).
 - **Not compared with f2c:** `tests\EOSHIFT.f90` has a hand-checked output.
+
+## 2026-12-24: the remaining array functions
+
+- **User's call:** add the remaining array functions. *(Claude's guess)* Which ones: the Fortran 90 array intrinsics still missing were `MAXLOC`, `MINLOC`, `SHAPE`, `MERGE`, `SIZE` of an expression, `DIM=` and `MASK=` on the reductions, and `ORDER=` on `RESHAPE`. Left out as not Fortran 90: `FINDLOC`, `NORM2` and the bit-reduction functions (Fortran 2008).
+- *(Claude's guess)* Keyword arguments are read by the parser for the array functions only, and put in the order of the parameters before the compiler sees them, with a `DefaultArg` marker for a skipped one. Other calls still say keywords aren't supported.
+- *(Claude's guess)* `MAXLOC(A)` gives an array, as the standard says, so `I = MAXLOC(V)` is an error whose message points to `MAXLOC(V, 1)`.
+- *(Claude's guess)* `SUM(A, X)` is told to be a mask rather than a DIM by X being an array. `DIM` must be a constant so the compiler knows the shape of the result.
+- **Not compared with f2c:** `tests\ARRFUN.f90` has a hand-checked output.

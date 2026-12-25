@@ -1783,6 +1783,60 @@ namespace SpFortran.Compiler
             return g;
         }
 
+        static readonly Dictionary<string, string[]> KeywordParams = new()
+        {
+            ["SUM"] = new[] { "ARRAY", "DIM", "MASK" }, ["PRODUCT"] = new[] { "ARRAY", "DIM", "MASK" },
+            ["MAXVAL"] = new[] { "ARRAY", "DIM", "MASK" }, ["MINVAL"] = new[] { "ARRAY", "DIM", "MASK" },
+            ["MAXLOC"] = new[] { "ARRAY", "DIM", "MASK" }, ["MINLOC"] = new[] { "ARRAY", "DIM", "MASK" },
+            ["COUNT"] = new[] { "MASK", "DIM" }, ["ANY"] = new[] { "MASK", "DIM" }, ["ALL"] = new[] { "MASK", "DIM" },
+            ["SIZE"] = new[] { "ARRAY", "DIM" }, ["LBOUND"] = new[] { "ARRAY", "DIM" }, ["UBOUND"] = new[] { "ARRAY", "DIM" },
+            ["SHAPE"] = new[] { "SOURCE" },
+            ["CSHIFT"] = new[] { "ARRAY", "SHIFT", "DIM" }, ["EOSHIFT"] = new[] { "ARRAY", "SHIFT", "BOUNDARY", "DIM" },
+            ["RESHAPE"] = new[] { "SOURCE", "SHAPE", "PAD", "ORDER" }, ["SPREAD"] = new[] { "SOURCE", "DIM", "NCOPIES" },
+            ["PACK"] = new[] { "ARRAY", "MASK", "VECTOR" }, ["UNPACK"] = new[] { "VECTOR", "MASK", "FIELD" },
+            ["MERGE"] = new[] { "TSOURCE", "FSOURCE", "MASK" },
+            ["MATMUL"] = new[] { "MATRIX_A", "MATRIX_B" }, ["TRANSPOSE"] = new[] { "MATRIX" }, ["DOT_PRODUCT"] = new[] { "VECTOR_A", "VECTOR_B" },
+        };
+
+        /// <summary>If a NAME= comes next in an argument list and NAME is the name of an argument of an array function: that name (and past the =).</summary>
+        string KeywordAt()
+        {
+            int p = sc.P;
+            while (p < sc.C.Length && (char.IsLetterOrDigit(sc.C[p]) || sc.C[p] == '_')) p++;
+            if (p == sc.P || p >= sc.C.Length || sc.C[p] != '=' || (p + 1 < sc.C.Length && sc.C[p + 1] == '=')) return null;
+            string n = sc.C.Substring(sc.P, p - sc.P);
+            if (!char.IsLetter(n[0]) || !KeywordParams.Values.Any(v => Array.IndexOf(v, n) >= 0)) return null;
+            sc.P = p + 1;
+            return n;
+        }
+
+        /// <summary>Put the arguments of an array function in the order of its parameters, leaving DefaultArg where one was skipped.</summary>
+        List<Expr> OrderKeywords(string fn, List<Expr> args)
+        {
+            if (!KeywordParams.TryGetValue(fn, out var ps)) throw Err("keyword arguments (NAME=value) aren't supported for " + fn);
+            var r = new List<Expr>();
+            bool seenKw = false;
+            foreach (var a in args)
+            {
+                if (a is KwArg k)
+                {
+                    seenKw = true;
+                    int i = Array.IndexOf(ps, k.Name);
+                    if (i < 0) throw Err(fn + " has no argument called " + k.Name);
+                    while (r.Count <= i) r.Add(null);
+                    if (r[i] != null) throw Err("the argument " + k.Name + " of " + fn + " is given twice");
+                    r[i] = k.Value;
+                }
+                else
+                {
+                    if (seenKw) throw Err("in a call of " + fn + ", an argument without a name can't follow one with a name");
+                    r.Add(a);
+                }
+            }
+            for (int i = 0; i < r.Count; i++) r[i] ??= new DefaultArg();
+            return r;
+        }
+
         Expr NameTail0(string name)
         {
             var r = new NameRef { Name = name };
@@ -1793,7 +1847,9 @@ namespace SpFortran.Compiler
             // items are expressions or ranges lo:hi:step
             for (; ; )
             {
-                if (sc.Peek() == ':') { sc.P++; args.Add(RangeRest(null)); }
+                string kw = KeywordAt();
+                if (kw != null) args.Add(new KwArg { Name = kw, Value = ParseExpr() });
+                else if (sc.Peek() == ':') { sc.P++; args.Add(RangeRest(null)); }
                 else
                 {
                     var a = Argument();
@@ -1803,6 +1859,7 @@ namespace SpFortran.Compiler
                 if (!AcceptOp(",")) break;
             }
             Expect(")");
+            if (args.Any(a => a is KwArg)) args = OrderKeywords(name, args);
             if (args.Count == 1 && args[0] is Range sr && sr.Step == null)
             {
                 // A(lo:hi) is a substring of a CHARACTER variable, or a section of an array (the emitter knows which)
