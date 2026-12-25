@@ -316,3 +316,8 @@ the rest are engineering calls made during the spikes and can be revisited.
 
 - **User's call:** add CSHIFT. *(Claude's guess)* Built like the other array functions: a temporary array made before the statement by a runtime call. It takes a named array of any rank, or a vector expression, so the result has the same size as the argument and the compiler can check it against the left side. DIM is a constant and SHIFT is a single value, because there are no keyword arguments yet and an array of shifts would need a different loop. A shift larger than the length wraps round (`CSHIFT(V, 7)` on five elements is `CSHIFT(V, 2)`).
 - **Not compared with f2c:** `tests\CSHIFT.f90` has a hand-checked output.
+
+## 2026-12-24: EOSHIFT
+
+- **User's call:** add EOSHIFT. *(Claude's guess)* Shares the argument checking of CSHIFT and differs only in the runtime loop: places shifted in from outside get the boundary value, which is the zero of the type when left out. BOUNDARY must be one value; DIM is the fourth argument and so can only be written after BOUNDARY (no keyword arguments).
+- **Not compared with f2c:** `tests\EOSHIFT.f90` has a hand-checked output.

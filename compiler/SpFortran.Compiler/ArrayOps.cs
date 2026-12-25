@@ -59,10 +59,10 @@ namespace SpFortran.Compiler
                         }
                         if (r.Args == null) return;
                         if (s != null && s.StmtFunc != null) return;
-                        if (r.Name == "CSHIFT" && s == null && !byName.ContainsKey("CSHIFT"))
+                        if ((r.Name == "CSHIFT" || r.Name == "EOSHIFT") && s == null && !byName.ContainsKey(r.Name))
                         {
-                            var ci = CshiftInfo(r.Args);
-                            refs.Add(new AShape { Name = "the result of CSHIFT", Count = ci.count, C = ci.c });
+                            var ci = CshiftInfo(r.Args, r.Name);
+                            refs.Add(new AShape { Name = "the result of " + r.Name, Count = ci.count, C = ci.c });
                             return;
                         }
                         if (r.Name == "UNPACK" && s == null && !byName.ContainsKey("UNPACK"))
@@ -529,35 +529,36 @@ namespace SpFortran.Compiler
         }
 
         /// <summary>CSHIFT(ARRAY, SHIFT [, DIM]): ARRAY is a named array (any rank) or a vector expression, SHIFT a scalar, DIM a constant.</summary>
-        (Sym s, List<string> ext, int dim, string count, int c) CshiftInfo(List<Expr> args)
+        (Sym s, List<string> ext, int dim, string count, int c) CshiftInfo(List<Expr> args, string fn = "CSHIFT")
         {
-            if (args.Count < 2 || args.Count > 3) throw Err("CSHIFT takes ARRAY, SHIFT and optionally DIM");
+            int dimAt = fn == "CSHIFT" ? 2 : 3;
+            if (args.Count < 2 || args.Count > dimAt + 1) throw Err(fn == "CSHIFT" ? "CSHIFT takes ARRAY, SHIFT and optionally DIM" : "EOSHIFT takes ARRAY, SHIFT and optionally BOUNDARY and DIM");
             var ext = new List<string>();
             Sym s = null;
             if (args[0] is NameRef r && r.Args == null && !r.HasSub && r.Next == null && u.Syms.TryGetValue(r.Name, out var ss) && ss.IsArray && !ss.IsParam)
             {
                 s = ss;
-                if (s.T.IsChar || s.T.IsDeriv) throw Err("CSHIFT of " + s.T + " arrays isn't supported");
+                if (s.T.IsChar || s.T.IsDeriv) throw Err(fn + " of " + s.T + " arrays isn't supported");
                 for (int i = 0; i < s.Dims.Count; i++) ext.Add(ExtOf(s, i));
             }
             else
             {
                 var rf = new List<AShape>();
                 ArrayRefs(args[0], rf);
-                if (rf.Count == 0) throw Err("the ARRAY of CSHIFT must be an array");
+                if (rf.Count == 0) throw Err("the ARRAY of " + fn + " must be an array");
                 foreach (var q in rf)
                     if (q.S != null && q.S.Dims.Count != 1)
-                        throw Err("the ARRAY of CSHIFT must be a whole array or a vector expression (copy " + q.Name + " into an array first)");
+                        throw Err("the ARRAY of " + fn + " must be a whole array or a vector expression (copy " + q.Name + " into an array first)");
                 ext.Add(Shape(rf, out _));
             }
             int dim = 1;
-            if (args.Count == 3)
+            if (args.Count == dimAt + 1)
             {
-                var d = FoldExpr(args[2]);
-                if (d == null || !d.T.IsInt) throw Err("the DIM of CSHIFT must be a constant");
+                var d = FoldExpr(args[dimAt]);
+                if (d == null || !d.T.IsInt) throw Err("the DIM of " + fn + " must be a constant");
                 dim = (int)d.I;
             }
-            if (dim < 1 || dim > ext.Count) throw Err("the DIM of CSHIFT must be from 1 to " + ext.Count + ", not " + dim);
+            if (dim < 1 || dim > ext.Count) throw Err("the DIM of " + fn + " must be from 1 to " + ext.Count + ", not " + dim);
             int c = 1;
             foreach (var e in ext) { if (int.TryParse(e, out int ev) && c >= 0) c *= ev; else c = -1; }
             string count = c >= 0 ? c.ToString(CultureInfo.InvariantCulture) : "(" + string.Join(" * ", ext.ConvertAll(Paren)) + ")";
@@ -585,6 +586,35 @@ namespace SpFortran.Compiler
             string tmp = Temp(Cs(t) + "[]", "__a");
             preBuf.Append(tmp).Append(" = FOps.Cshift<").Append(Cs(t)).Append(">(").Append(src).Append(", new int[] { ").Append(string.Join(", ", ci.ext))
                   .Append(" }, ").Append(ci.dim.ToString(CultureInfo.InvariantCulture)).Append(", ").Append(sh).Append("); ");
+            return new X(tmp + "[" + elemIdx + "]", t);
+        }
+
+        X Eoshift(List<Expr> args)
+        {
+            if (elemIdx == null) throw Err("EOSHIFT can only be used where a whole array is: in an array assignment, in PRINT, or in SUM and the like");
+            var ci = CshiftInfo(args, "EOSHIFT");
+            string src; Ty t;
+            if (ci.s != null) { ci.s.Used = true; src = ci.s.Name; t = ci.s.T; }
+            else
+            {
+                var (a0, n0, t0) = ArrayOperand("EOSHIFT", args[0]);
+                if (t0.IsChar || t0.IsDeriv) throw Err("EOSHIFT of " + t0 + " arrays isn't supported");
+                src = a0; t = t0;
+            }
+            if (IsArrayExpr(args[1])) throw Err("the SHIFT of EOSHIFT must be a single value (an array of shifts isn't supported)");
+            if (args.Count > 2 && IsArrayExpr(args[2])) throw Err("the BOUNDARY of EOSHIFT must be a single value (an array of boundary values isn't supported)");
+            string sh, bd = "default";
+            var save = elemIdx;
+            elemIdx = null;
+            try
+            {
+                sh = Strip(Conv(Expr(args[1]), Ty.Int));
+                if (args.Count > 2) bd = Strip(Conv(Expr(args[2]), t));
+            }
+            finally { elemIdx = save; }
+            string tmp = Temp(Cs(t) + "[]", "__a");
+            preBuf.Append(tmp).Append(" = FOps.Eoshift<").Append(Cs(t)).Append(">(").Append(src).Append(", new int[] { ").Append(string.Join(", ", ci.ext))
+                  .Append(" }, ").Append(ci.dim.ToString(CultureInfo.InvariantCulture)).Append(", ").Append(sh).Append(", ").Append(bd).Append("); ");
             return new X(tmp + "[" + elemIdx + "]", t);
         }
 

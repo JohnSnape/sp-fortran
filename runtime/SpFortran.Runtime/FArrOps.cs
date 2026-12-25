@@ -110,6 +110,26 @@ namespace SpFortran.Runtime
             return r;
         }
 
+        /// <summary>EOSHIFT: like CSHIFT but the elements shifted off one end are lost and the places left at the other end get boundary.</summary>
+        public static T[] Eoshift<T>(FArr<T> a, int[] ext, int dim, int shift, T boundary) where T : unmanaged
+        {
+            int inner = 1, total = 1;
+            for (int i = 0; i < ext.Length; i++) { if (i < dim - 1) inner *= ext[i]; total *= ext[i]; }
+            var r = new T[total];
+            int len = ext[dim - 1];
+            if (total == 0) return r;
+            int outer = total / (inner * len);
+            for (int o = 0; o < outer; o++)
+                for (int j = 0; j < len; j++)
+                {
+                    long src = (long)j + shift;
+                    bool inside = src >= 0 && src < len;
+                    for (int i = 0; i < inner; i++)
+                        r[i + inner * (j + len * o)] = inside ? a[i + inner * ((int)src + len * o)] : boundary;
+                }
+            return r;
+        }
+
         /// <summary>PACK: the elements of a (n of them) where mask (mn of them) is true, one after the other;
         /// with a vector (vn elements, or -1 for none) the result is as long as the vector and ends with its elements.</summary>
         public static T[] Pack<T>(FArr<T> a, int n, FArr<bool> mask, int mn, FArr<T> vec, int vn) where T : unmanaged
